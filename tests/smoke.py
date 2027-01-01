@@ -123,6 +123,66 @@ def mcp(token, tool, fail=False, **args):
     return r.get("structuredContent")
 
 
+def encrypted(project, inbox):
+    import io
+    import tarfile
+
+    with tempfile.TemporaryDirectory() as d:
+        path = Path(d)
+        gpg = ["gpg", "--homedir", d, "--batch", "--quiet", "--no-tty"]
+        for name in ("Recipient", "Other"):
+            subprocess.run(
+                [*gpg, "--pinentry-mode", "loopback", "--passphrase", "",
+                 "--quick-gen-key", name + " <" + name + "@example.org>",
+                 "future-default", "default", "1d"], check=True,
+            )
+        listing = subprocess.check_output(
+            [*gpg, "--with-colons", "--list-keys", "Recipient"], text=True
+        )
+        fp, sub = [l.split(":")[9] for l in listing.splitlines() if l.startswith("fpr:")]
+        public = path / "pub.asc"
+        public.write_bytes(subprocess.check_output([*gpg, "--armor", "--export"]))
+        args = ["encrypt", "--key", str(public), "--recipient", fp]
+        secret = b"fixture-data-only"
+        src = path / "source"
+        src.mkdir()
+        file = src / "sensitive-name.txt"
+        file.write_bytes(secret)
+        target = project + "/private"
+        for wrong in ("F" * 40, sub, fp[-16:]):
+            attempt = subprocess.run(
+                [bin, "--json", *args[:-1], wrong, str(file), "--to", target],
+                capture_output=True,
+            )
+            assert attempt.returncode != 0
+        assert api("list_artifacts", project=project) == []
+        local = path / "offline.gpg"
+        subprocess.run([bin, *args, "-", "-o", str(local), "--quiet"], input=secret, check=True)
+        assert subprocess.check_output([*gpg, "--decrypt", str(local)]) == secret
+        cli(*args, str(file), "--to", target, "--direct")
+        v = cli("show", target + "@v1")
+        assert v["meta"]["encryption"]["key_id"] == fp
+        assert file.name not in str(v) and secret.decode() not in str(v)
+        cli("download", target, "-o", str(path / "out"))
+        out = path / "out" / "data.gpg"
+        assert secret not in out.read_bytes()
+        assert subprocess.check_output([*gpg, "--decrypt", str(out)]) == secret
+        ticket = mcp(inbox, "prepare_upload", project=project, title="Private", description="Test")
+        subprocess.run(
+            [bin, *args, "--server", base, "--ticket-stdin", str(src), "--quiet"],
+            input=ticket["ticket"], text=True, check=True,
+        )
+        ref = ticket["artifact"]
+        version = cli("show", ref + "@v1")
+        assert version["meta"]["encryption"]["key_id"] == fp
+        assert file.name not in str(version) and not version["entries"]
+        cli("download", ref, "-o", str(path / "out"))
+        archive = path / "out" / "archive.tar.gpg"
+        with tarfile.open(fileobj=io.BytesIO(subprocess.check_output([*gpg, "--decrypt", str(archive)]))) as t:
+            assert t.extractfile(file.name).read() == secret
+        print("OpenPGP file, stdin, directory, direct and ticket uploads OK")
+
+
 def suite():
     import secrets
 
@@ -130,6 +190,7 @@ def suite():
     cli("project", "create", p, "--title", "Проект")
     actor = grant({p: {"catalog": True, "upload": True, "download": "ask"}})
     inbox = grant({p: {"upload": True, "download": "deny"}})
+    encrypted(p, inbox)
     assert mcp(inbox, "list_projects")["items"] == []
     mcp(inbox, "get_project", fail=True, project=p)
     mcp(inbox, "save_text", project=p, name="note", text="inbox", title="Inbox")

@@ -9,6 +9,7 @@ export CFBARTIFACTS_OWNER_SUB=owner CFBARTIFACTS_OIDC_ISSUER=http://127.0.0.1:90
 export CFBARTIFACTS_CONFIG="$work/test.toml"
 touch "$CFBARTIFACTS_CONFIG"
 export BINARY="${BINARY:-target/debug/cfbartifacts}"
+SERVER="${SERVER_BINARY:-target/debug/cfbartifacts-server}"
 pids=()
 cleanup() {
   for pid in "${pids[@]}"; do kill "$pid" 2>/dev/null || true; done
@@ -31,7 +32,7 @@ target/debug/examples/mock_oidc &
 pids+=("$!")
 curl -fsS --retry 10 --retry-delay 1 --retry-connrefused "$CFBARTIFACTS_OIDC_ISSUER/.well-known/openid-configuration" >/dev/null
 start() {
- "$BINARY" serve &
+ "$SERVER" serve &
  server=$!
  pids+=("$server")
  for i in {1..120}; do
@@ -50,4 +51,4 @@ unset 'pids[-1]'
 mv "$work/index" "$work/old-index"
 start
 "$BINARY" --json ls | python3 -c 'import json,sys; assert len(json.load(sys.stdin))>=3'
-"$BINARY" verify
+"$SERVER" --json verify

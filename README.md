@@ -1,6 +1,6 @@
 # cfbartifacts
 
-A self-hosted archive for project files and AI agents. One Rust binary includes the CLI, MCP server and web console. Files, versions and JSON metadata live in S3. SQLite caches the search index.
+A self-hosted archive for project files and AI agents. The compact `cfbartifacts` CLI connects to `cfbartifacts-server`, which includes MCP and the web console. Files, versions and JSON metadata live in S3. SQLite caches the search index.
 
 ## CLI
 
@@ -15,6 +15,16 @@ cfbartifacts download demo/release@v1 -o restored
 ```
 
 Upload to the same name to create a new version. Use `login <url> --device` over SSH and `resume <transfer-id>` after an interrupted transfer.
+
+## Encrypt before uploading
+
+Install GnuPG 2 and set `FINGERPRINT` to the recipient’s independently verified full primary fingerprint. Use a public key file or an HTTPS URL.
+
+```sh
+cfbartifacts encrypt ./private --key public.asc --recipient "$FINGERPRINT" --to demo/backup
+```
+
+Use `-o backup.gpg` instead of `--to demo/backup` to [encrypt locally](GUIDE.md#openpgp). Keep secrets out of artifact names and descriptions.
 
 ## MCP
 

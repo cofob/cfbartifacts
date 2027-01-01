@@ -1,15 +1,20 @@
-use crate::*;
+use anyhow::{Context, Result, bail, ensure};
+use cfbartifacts_common::*;
 use clap::{Args, CommandFactory, Parser, Subcommand};
+use serde_json::{Value, json};
 use std::{
     fs,
     io::{self, IsTerminal, Write},
     path::PathBuf,
+    time::Duration,
 };
+use url::Url;
+mod encrypt;
 mod files;
 mod login;
 
 #[derive(Parser)]
-#[command(version, about = "Project artifacts in S3", arg_required_else_help = true)]
+#[command(version, about = "Command line client for cfbartifacts", arg_required_else_help = true)]
 struct Opt {
     #[arg(long, global = true, default_value = "default", env = "CFBARTIFACTS_PROFILE")]
     profile: String,
@@ -33,18 +38,8 @@ struct Opt {
 }
 #[derive(Subcommand)]
 enum Cmd {
-    /// Start the HTTP server
-    Serve,
-    /// Write an example server configuration
-    Setup,
-    /// Test S3 and OIDC configuration
-    Check,
-    /// Refresh the local catalog from S3
-    Sync,
-    /// Rebuild the search index from object manifests
-    Reindex,
-    /// Verify a remote artifact, or all objects using the server configuration
-    Verify { artifact: Option<String> },
+    /// Verify a remote artifact
+    Verify { artifact: String },
     /// Sign in on this computer or via device code
     Login {
         url: Option<String>,
@@ -93,6 +88,8 @@ enum Cmd {
     Cat { artifact: String, path: String },
     /// Add files or a directory as an immutable version
     Upload(Upload),
+    /// Encrypt locally with GnuPG and upload ciphertext, or save it with -o
+    Encrypt(encrypt::Encrypt),
     /// Download the stored files, including archive layers
     Download(Download),
     /// Reconstruct the selected version in an empty directory
@@ -415,9 +412,16 @@ pub async fn run() -> Result<()> {
         o.print(files::preview(u)?);
         return Ok(());
     }
+    if let Cmd::Encrypt(e) = &o.cmd {
+        if let Some(path) = &e.output {
+            o.print(e.local(path).await?);
+            return Ok(());
+        }
+        ensure!(o.ticket_stdin || e.to.is_some(), "Specify --to project/name, --output FILE or --ticket-stdin");
+    }
     if o.ticket_stdin {
         ensure!(
-            matches!(o.cmd, Cmd::Upload(_) | Cmd::Download(_) | Cmd::Restore(_)),
+            matches!(o.cmd, Cmd::Upload(_) | Cmd::Encrypt(_) | Cmd::Download(_) | Cmd::Restore(_)),
             "Ticket requires upload or download"
         );
         let url = login::origin(o.server.as_deref().context("Ticket requires --server")?)?;
@@ -428,40 +432,9 @@ pub async fn run() -> Result<()> {
         o.print(out);
         return Ok(());
     }
-    match &o.cmd {
-        Cmd::Serve => return serve(Config::load()?).await,
-        Cmd::Setup => {
-            let path = PathBuf::from(std::env::var("CFBARTIFACTS_CONFIG").unwrap_or("config.toml".into()));
-            ensure!(!path.exists(), "Config exists");
-            write_private(&path, include_bytes!("../config.example.toml"))?;
-            o.print(json!(format!("Edit {}", path.display())));
-            return Ok(());
-        }
-        Cmd::Sync | Cmd::Reindex | Cmd::Check | Cmd::Verify { artifact: None } => {
-            let c = Config::load()?;
-            let db = Store::load(&c).await?;
-            if matches!(o.cmd, Cmd::Check) {
-                http()?
-                    .get(format!("{}/.well-known/openid-configuration", c.oidc_issuer.trim_end_matches('/')))
-                    .send()
-                    .await?
-                    .error_for_status()?;
-            }
-            if matches!(o.cmd, Cmd::Verify { .. }) {
-                for v in db.docs.values().filter(|v| v["kind"] == "version") {
-                    for f in arr(v, "files") {
-                        ensure!(db.bucket.digest(s(f, "key")).await? == s(f, "sha256"), "Mismatch: {}", s(f, "key"));
-                    }
-                }
-            }
-            o.print(json!({"ok":true,"records":db.docs.len()}));
-            return Ok(());
-        }
-        Cmd::Completions { shell } => {
-            clap_complete::generate(*shell, &mut Opt::command(), "cfbartifacts", &mut io::stdout());
-            return Ok(());
-        }
-        _ => {}
+    if let Cmd::Completions { shell } = &o.cmd {
+        clap_complete::generate(*shell, &mut Opt::command(), "cfbartifacts", &mut io::stdout());
+        return Ok(());
     }
     if o.profile == "default"
         && !std::env::args_os().any(|arg| arg == "--profile" || arg.to_string_lossy().starts_with("--profile="))
@@ -589,4 +562,14 @@ pub async fn run() -> Result<()> {
     };
     o.print(result);
     Ok(())
+}
+
+#[tokio::main(flavor = "current_thread")]
+async fn main() {
+    #[allow(deprecated)]
+    let _ = rustls::crypto::ring::default_provider().install_default();
+    if let Err(e) = run().await {
+        eprintln!("Error: {e:#}");
+        std::process::exit(1)
+    }
 }

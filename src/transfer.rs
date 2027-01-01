@@ -217,6 +217,9 @@ async fn manifest(db: &mut Store, t: &mut Value, v: &Value) -> Result<()> {
     }
     t["version"] = json!(tag);
     t["started"] = json!(timestamp());
+    if v["encryption"].is_object() {
+        t["meta"]["encryption"] = v["encryption"].clone();
+    }
     t["entries"] = v["entries"].clone();
     t["files"] = json!(out);
     t["status"] = json!("uploading");

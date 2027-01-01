@@ -1,9 +1,8 @@
 mod api;
 mod auth;
-mod cli;
+mod commands;
 mod mcp;
 mod protocol;
-mod secret;
 mod store;
 mod transfer;
 use anyhow::{Context, Result, bail, ensure};
@@ -16,6 +15,7 @@ use axum::{
     response::{IntoResponse, Redirect, Response},
     routing::{get, post},
 };
+use cfbartifacts_common::*;
 use serde::Deserialize;
 use serde_json::{Value, json};
 use std::{collections::HashMap, sync::Arc, time::Duration};
@@ -25,45 +25,6 @@ use url::Url;
 
 fn uid() -> String {
     format!("{:032x}", rand::random::<u128>())
-}
-fn now() -> i64 {
-    chrono::Utc::now().timestamp()
-}
-fn timestamp() -> String {
-    chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Millis, true)
-}
-fn s<'a>(v: &'a Value, k: &str) -> &'a str {
-    v[k].as_str().unwrap_or_default()
-}
-fn arr<'a>(v: &'a Value, k: &str) -> &'a [Value] {
-    v[k].as_array().map(Vec::as_slice).unwrap_or_default()
-}
-fn yes(v: &Value, k: &str) -> bool {
-    v[k] == true
-}
-fn slug(name: &str) -> bool {
-    !name.is_empty()
-        && name.len() <= 100
-        && name.chars().all(|c| c.is_alphanumeric() || c == '-' || c == '_' || c == '.')
-        && !name.starts_with('.')
-}
-fn safe(path: &str) -> bool {
-    !path.is_empty()
-        && !path.contains(['\\', ':'])
-        && !path.chars().any(char::is_control)
-        && path.split('/').all(|c| !matches!(c, "" | "." | ".."))
-}
-fn local(url: &Url) -> bool {
-    matches!(url.host_str(), Some("127.0.0.1" | "localhost" | "[::1]"))
-}
-fn http() -> Result<reqwest::Client> {
-    Ok(reqwest::Client::builder()
-        .tls_certs_only(
-            webpki_root_certs::TLS_SERVER_ROOT_CERTS.iter().filter_map(|d| reqwest::Certificate::from_der(d).ok()),
-        )
-        .connect_timeout(Duration::from_secs(10))
-        .redirect(reqwest::redirect::Policy::none())
-        .build()?)
 }
 #[derive(Clone)]
 struct App {
@@ -149,7 +110,7 @@ async fn serve(cfg: Config) -> Result<()> {
 async fn main() {
     #[allow(deprecated)]
     let _ = rustls::crypto::ring::default_provider().install_default();
-    if let Err(e) = cli::run().await {
+    if let Err(e) = commands::run().await {
         eprintln!("Error: {e:#}");
         std::process::exit(1)
     }

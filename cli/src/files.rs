@@ -10,14 +10,14 @@ fn digest(path: &FsPath) -> Result<String> {
     io::copy(&mut fs::File::open(path)?, &mut hash)?;
     Ok(format!("{:x}", hash.finalize()))
 }
-fn info(path: &FsPath, name: &str) -> Result<Value> {
+pub(super) fn info(path: &FsPath, name: &str) -> Result<Value> {
     let m = fs::metadata(path)?;
     Ok(
         json!({"path":name,"size":m.len(),"sha256":digest(path)?,"modified":chrono::DateTime::<chrono::Utc>::from(m.modified()?).to_rfc3339()}),
     )
 }
 pub(super) fn preview(u: &Upload) -> Result<Value> {
-    let files = collect(u)?;
+    let files = collect(&u.paths, &u.exclude)?;
     let total = files
         .iter()
         .map(|(p, _)| fs::metadata(p).map(|m| m.len()))
@@ -26,13 +26,13 @@ pub(super) fn preview(u: &Upload) -> Result<Value> {
         .sum::<u64>();
     Ok(json!({"size":total,"files":files.into_iter().map(|(_,n)|n).collect::<Vec<_>>()}))
 }
-fn collect(u: &Upload) -> Result<Vec<(PathBuf, String)>> {
+pub(super) fn collect(paths: &[PathBuf], exclude: &[String]) -> Result<Vec<(PathBuf, String)>> {
     let mut files = vec![];
-    for root in &u.paths {
-        let single = u.paths.len() == 1 && root.is_dir();
+    for root in paths {
+        let single = paths.len() == 1 && root.is_dir();
         for entry in walkdir::WalkDir::new(root)
             .into_iter()
-            .filter_entry(|e| e.depth() == 0 || !u.exclude.iter().any(|n| e.file_name() == n.as_str()))
+            .filter_entry(|e| e.depth() == 0 || !exclude.iter().any(|n| e.file_name() == n.as_str()))
         {
             let entry = entry?;
             if entry.file_type().is_dir() {
@@ -250,7 +250,7 @@ async fn download(o: &Opt, c: &Client, t: &Value, out: &FsPath, restore: bool, w
             }
             let mut req = request(c, t, i, None).await?;
             if written > 0 {
-                req = req.header(header::RANGE, format!("bytes={written}-"))
+                req = req.header(reqwest::header::RANGE, format!("bytes={written}-"))
             }
             let mut res = match req.send().await.and_then(reqwest::Response::error_for_status) {
                 Ok(v) => v,
@@ -285,6 +285,9 @@ async fn status(c: &Client) -> Result<Value> {
     c.post("/transfer/status", json!({})).await
 }
 pub(super) async fn execute(o: &Opt, c: &Client, ticket: bool) -> Result<Value> {
+    if let Cmd::Encrypt(e) = &o.cmd {
+        return e.upload(o, c).await;
+    }
     if !ticket && o.interactive() && !o.yes && matches!(o.cmd, Cmd::Upload(_) | Cmd::Restore(_) | Cmd::Download(_)) {
         let (direction, artifact) = match &o.cmd {
             Cmd::Upload(u) => ("upload", u.to.as_deref()),
@@ -328,7 +331,7 @@ pub(super) async fn execute(o: &Opt, c: &Client, ticket: bool) -> Result<Value> 
     let mut saved = None;
     let tx = match &o.cmd {
         Cmd::Upload(u) => {
-            let files = collect(u)?;
+            let files = collect(&u.paths, &u.exclude)?;
             let total = files
                 .iter()
                 .map(|(path, _)| fs::metadata(path).map(|m| m.len()))
@@ -403,9 +406,7 @@ pub(super) async fn execute(o: &Opt, c: &Client, ticket: bool) -> Result<Value> 
                 )
             }
         }
-        Cmd::Verify { artifact: Some(name) } => {
-            Some(c.api("prepare_download", json!({"artifact":c.target(name)})).await?)
-        }
+        Cmd::Verify { artifact: name } => Some(c.api("prepare_download", json!({"artifact":c.target(name)})).await?),
         Cmd::Resume { id } => {
             ensure!(slug(id), "Invalid ID");
             let state: Value = serde_json::from_slice(
@@ -430,7 +431,7 @@ pub(super) async fn execute(o: &Opt, c: &Client, ticket: bool) -> Result<Value> 
     perform(o, c, source, out, restore, saved, ticket).await
 }
 type LocalFiles<'a> = (&'a Upload, Vec<(PathBuf, String)>);
-async fn perform(
+pub(super) async fn perform(
     o: &Opt,
     c: &Client,
     source: Option<LocalFiles<'_>>,
@@ -490,7 +491,12 @@ async fn perform(
             } else {
                 let state = saved.context("Missing transfer state")?;
                 if t["status"] == "pending" {
-                    t = c.post("/transfer/manifest", json!({"files":state["files"],"entries":state["entries"]})).await?
+                    t = c
+                        .post(
+                            "/transfer/manifest",
+                            json!({"files":state["files"],"entries":state["entries"],"encryption":state["encryption"]}),
+                        )
+                        .await?
                 }
                 serde_json::from_value(state["paths"].clone())?
             };
@@ -500,7 +506,7 @@ async fn perform(
             }
             upload(o, c, t, paths).await?
         } else {
-            ensure!(source.is_none(), "Expected upload ticket");
+            ensure!(source.is_none() && !matches!(o.cmd, Cmd::Encrypt(_)), "Expected upload ticket");
             let verify = matches!(o.cmd, Cmd::Verify { .. });
             let dir_name = s(&t, "artifact").split('/').next_back().filter(|n| slug(n)).unwrap_or("download");
             let dest = if verify {

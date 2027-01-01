@@ -33,7 +33,7 @@ in
       type = types.path;
       example = "/run/agenix/cfbartifacts.toml";
       description = ''
-        The file from `cfbartifacts setup`. It has the keys of the bucket, so only root must be able to read it.
+        The file from `cfbartifacts-server setup`. It has the keys of the bucket, so only root must be able to read it.
       '';
     };
 
@@ -62,7 +62,7 @@ in
       // cfg.environment;
 
       serviceConfig = {
-        ExecStart = "${lib.getExe cfg.package} serve";
+        ExecStart = "${lib.getExe' cfg.package "cfbartifacts-server"} serve";
         Restart = "on-failure";
         DynamicUser = true;
         StateDirectory = "cfbartifacts";

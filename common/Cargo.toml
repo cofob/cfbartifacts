@@ -1,0 +1,16 @@
+[package]
+name = "cfbartifacts-common"
+version.workspace = true
+edition = "2024"
+publish = false
+
+[dependencies]
+anyhow = "1"
+base64 = "0.22"
+chrono = {version="0.4",features=["serde"]}
+rand = "0.9"
+serde_json = "1"
+sha2 = "0.10"
+url = "2"
+webpki-root-certs = "1"
+reqwest = {version="0.13", default-features=false, features=["rustls-no-provider"]}

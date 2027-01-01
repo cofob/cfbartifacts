@@ -22,8 +22,8 @@ jobs:
         with:
           node-version: 24
       - run: cd web && npm ci && npm run check && npm run build
-      - run: cargo fmt --all -- --check && cargo clippy --locked --all-targets -- -D warnings
-      - run: cargo test --locked && cargo build --locked --examples --bin cfbartifacts
+      - run: cargo fmt --all -- --check && cargo clippy --locked --workspace --all-targets -- -D warnings
+      - run: cargo test --locked --workspace && cargo build --locked --workspace --examples --bins
       - uses: cachix/install-nix-action@v31
       - run: nix shell nixpkgs#versitygw -c scripts/test-local.sh
   binary:
@@ -55,13 +55,22 @@ jobs:
           # Keep D-Bus atomics inline. Static musl builds lack GCC's ARM helper symbols.
           CFLAGS_aarch64_unknown_linux_musl: -mno-outline-atomics
         run: |
-          cargo build --locked --release --target "${{ matrix.target }}"
+          target=${{ matrix.target }}
+          cargo build --locked --profile compact -p cfbartifacts --target "$target"
+          cargo build --locked --release -p cfbartifacts-server --target "$target"
           mkdir dist
-          bin=target/${{ matrix.target }}/release/cfbartifacts${{ matrix.ext }}
-          "$bin" --version
-          "$bin" completions bash > /dev/null
-          if [[ "$RUNNER_OS" == Linux ]] && readelf -ldW "$bin" | grep -E 'NEEDED|INTERP'; then exit 1; fi
-          cp "$bin" dist/cfbartifacts-${{ matrix.file }}
+          cli=target/$target/compact/cfbartifacts${{ matrix.ext }}
+          server=target/$target/release/cfbartifacts-server${{ matrix.ext }}
+          "$cli" completions bash > /dev/null
+          "$cli" encrypt --help
+          "$server" serve --help
+          for bin in "$cli" "$server"; do
+            "$bin" --version
+            if [[ "$RUNNER_OS" == Linux ]] && readelf -ldW "$bin" | grep -E 'NEEDED|INTERP'; then exit 1; fi
+          done
+          cp "$cli" dist/cfbartifacts-${{ matrix.file }}
+          cp "$server" dist/cfbartifacts-server-${{ matrix.file }}
+          ls -lh dist
       - uses: actions/upload-artifact@v7
         with:
           name: binary-${{ matrix.file }}

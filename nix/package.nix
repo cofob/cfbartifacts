@@ -2,7 +2,7 @@
 
 let
   inherit (lib) fileset;
-  version = (lib.importTOML ../Cargo.toml).package.version;
+  version = (lib.importTOML ../Cargo.toml).workspace.package.version;
 
   web = buildNpmPackage {
     pname = "cfbartifacts-web";
@@ -18,8 +18,9 @@ rustPlatform.buildRustPackage {
   inherit version;
   src = fileset.toSource {
     root = ../.;
-    fileset = fileset.unions [ ../Cargo.toml ../Cargo.lock ../build.rs ../src ../config.example.toml ];
+    fileset = fileset.unions [ ../Cargo.toml ../Cargo.lock ../build.rs ../src ../cli ../common ../config.example.toml ];
   };
+  cargoBuildFlags = [ "--workspace" ];
   cargoLock.lockFile = ../Cargo.lock;
   nativeBuildInputs = [ cmake pkg-config perl ];
   # The hook for Cargo asks for the SQLite of nixpkgs. All other builds have the bundled one.

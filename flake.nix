@@ -30,7 +30,7 @@
             })
             pkgs.cargo-zigbuild
             pkgs.zig
-            pkgs.nodejs_24 pkgs.versitygw pkgs.pkg-config pkgs.cmake pkgs.python3 pkgs.openssl
+            pkgs.nodejs_24 pkgs.versitygw pkgs.pkg-config pkgs.cmake pkgs.python3 pkgs.openssl pkgs.gnupg
           ];
         };
       });

@@ -2,16 +2,18 @@
 
 ## Run a server
 
+Download `cfbartifacts-server-<platform>` from [GitHub Releases](https://github.com/cofob/cfbartifacts/releases/latest). Verify it against `SHA256SUMS` and install as `cfbartifacts-server`. Since v0.2.0 the `cfbartifacts-<platform>` download is the CLI. Update server service units and install scripts when upgrading from v0.1.0. The archive format and configuration are unchanged.
+
 1. Create a private bucket or reserve a prefix for one instance. Use an account with ListBucket, GetObject, PutObject, ListMultipartUploadParts and AbortMultipartUpload for this prefix. Allow multipart operations. Disable object expiration on completed data. Configure a lifecycle rule for incomplete multipart uploads. Keep the bucket private even when you publish a link.
 2. Create an OIDC client, for example in Keycloak. Use client authentication, standard flow, PKCE S256 and the exact callback `https://artifacts.example.com/auth/callback`. The app handles device codes itself.
 3. Put the server behind an HTTPS proxy. Pass the original Host, allow request bodies up to 600 MiB, turn off request buffering and allow time for S3 verification. Keep access logs free of credentials, public link tokens, authorization codes and presigned URLs.
 4. Configure the service.
 
 ```sh
-cfbartifacts setup
+cfbartifacts-server setup
 # Edit config.toml. See config.example.toml for the keys.
-cfbartifacts check
-cfbartifacts serve
+cfbartifacts-server check
+cfbartifacts-server serve
 ```
 
 With a blank `owner_sub`, a successful sign-in displays the subject ID without granting access. Set that ID and restart. Use the same OIDC issuer and subject after moving to another machine.
@@ -82,6 +84,36 @@ The CLI prompts in a terminal. For scripts use `--non-interactive`, `--json` and
 - Use `--profile work`, `auth list`, `auth switch work`, `auth status` and `logout`. Set `CFBARTIFACTS_HOME` to override the local profile and transfer directory. Each connection is independently revocable in the web app.
 - A CLI login has owner access to all files, sharing and approval decisions. Only the web session can administer MCP grants and storage. Use a separate OS user or container for untrusted agents that can run shell commands. A ticket command ignores human credentials, but a process that can read the owner's credentials could use them separately.
 
+### OpenPGP
+
+Install GnuPG 2 (`gpg`) on the client. Set the key file or public HTTPS URL and verify the full primary fingerprint with the recipient independently. Each encryption uses a temporary keyring. Short IDs, subkey fingerprints, mismatches and failed encryption stop the upload.
+
+```sh
+export CFBARTIFACTS_PGP_KEY=recipient.asc
+export CFBARTIFACTS_PGP_RECIPIENT="$FINGERPRINT"
+cfbartifacts encrypt ./report.pdf --to music/report
+cfbartifacts encrypt ./build --exclude .git --to music/build --direct
+cfbartifacts encrypt - -o backup.gpg < report.pdf
+```
+
+A single file or stdin becomes `data.gpg`. A directory or multiple paths become one `archive.tar.gpg` with the original filenames inside the encrypted tar stream. Only ciphertext is staged on disk. Allow enough space for it under `CFBARTIFACTS_HOME`. Use `resume <transfer-id>` after a network interruption. Keep artifact names, descriptions and public key URLs free of sensitive data. The server sees those fields, ciphertext size and digest, timestamps and the recipient fingerprint. A local key file path stays on the client.
+
+```sh
+cfbartifacts download music/report -o out
+gpg --output report.pdf --decrypt out/data.gpg
+cfbartifacts download music/build -o out
+gpg --output build.tar --decrypt out/archive.tar.gpg
+tar -tf build.tar
+```
+
+Check the decryption result before opening or extracting the output. For MCP, request a `files` upload ticket with a neutral title and description. Use the same key settings and pass only the ticket on stdin.
+
+```sh
+printf '%s\n' "$TICKET" | cfbartifacts encrypt ./private --server "$SERVER" --ticket-stdin
+```
+
+Repeat the command to resume a ticket upload. The CLI reuses the saved ciphertext. On servers older than v0.2.0, include public `encryption` metadata in `prepare_upload` for ticket uploads. Never send the plaintext to `save_text`.
+
 ### Transfers and backups
 
 ```sh
@@ -144,11 +176,15 @@ cfbartifacts share revoke <share-id>
 
 ## Development
 
+For the CLI alone, run `cargo build --locked -p cfbartifacts --profile compact`. The output is `target/compact/cfbartifacts`. The CLI build needs no web assets or S3 SDK.
+
+Build both packages and run the test suite with GnuPG 2 available.
+
 ```sh
 nix develop
 (cd web && npm ci && npm run check && npm run build)
-cargo build --locked --examples --bin cfbartifacts
-cargo test --locked
+cargo build --locked --workspace --examples --bins
+cargo test --locked --workspace
 scripts/test-local.sh
 ```
 

@@ -41,7 +41,7 @@ The version ID is its directory name. Use the numeric `number` field for orderin
 }
 ```
 
-Other accepted metadata include `summary`, `links`, `harness`, `model` and `session`. Omit unknown fields. The service records encryption details. Encrypt files yourself before upload and use the bucket's encryption settings. Keep actual keys out of every record. Protect the bucket, its backups, local index, working directory and configuration as private data.
+Other accepted metadata include `summary`, `links`, `harness`, `model` and `session`. Omit unknown fields. The service records encryption details. Use [cfbartifacts encrypt](GUIDE.md#openpgp) for client-side encryption. Keep actual keys out of every record. Protect the bucket, its backups, local index, working directory and configuration as private data.
 
 ## Recovery without cfbartifacts
 
@@ -70,13 +70,13 @@ zstd -dc projects/music/artifacts/source/versions/"$NEXT_ID"/incremental.tar.zst
 
 Set BASE_ID and NEXT_ID to the version directory names first. GNU tar incremental extraction removes entries to reproduce the recorded tree. Use an isolated empty destination. Treat archives from untrusted clients as untrusted input. Extract them in an isolated environment.
 
-For manual file recovery verify SHA-256 against the recorded value. A multipart ETag is used for transfer coordination. Each file has a `verified` flag indicating whether the service checked its bytes at commit time. A digest claimed by a direct client can be checked later with `cfbartifacts verify`.
+For manual file recovery verify SHA-256 against the recorded value. A multipart ETag is used for transfer coordination. Each file has a `verified` flag indicating whether the service checked its bytes at commit time. A digest claimed by a direct client can be checked later with `cfbartifacts verify PROJECT/NAME` or `cfbartifacts-server verify` for the whole archive.
 
 ## Recovery of the service
 
 Stop the old writer. Restore all objects and point a new server at the same prefix and issuer with the same owner subject. Start with an empty data directory. On startup the service lists S3 and loads the JSON records. SQLite caches catalog data by ETag and indexes it with FTS5. Credentials and policies are read from S3 on startup. A new browser sign-in or OAuth handshake is necessary for in-flight sign-in attempts lost during restart. Content tickets and granted sessions persist until revocation or expiry.
 
-Changing the OIDC issuer or owner invalidates existing authenticated connections. Public links have independent lifetimes. To rebuild after an external import, use Storage in the admin UI. Offline `sync` and `reindex` use the server configuration. Avoid sharing the same cache directory between processes. Back up the entire bucket including the service prefix. Restoring an old backup can also restore old grants and links.
+Changing the OIDC issuer or owner invalidates existing authenticated connections. Public links have independent lifetimes. To rebuild after an external import, use Storage in the admin UI. Offline `cfbartifacts-server sync` and `cfbartifacts-server reindex` use the server configuration. Avoid sharing the same cache directory between processes. Back up the entire bucket including the service prefix. Restoring an old backup can also restore old grants and links.
 
 ## HTTP tickets
 

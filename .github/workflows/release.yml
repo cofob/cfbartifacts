@@ -22,11 +22,11 @@ jobs:
           path: dist
       - run: |
           grep -Fx "version = \"${GITHUB_REF_NAME#v}\"" Cargo.toml
-          test "$(find dist -type f -name 'cfbartifacts-*' | wc -l)" -eq 5
+          test "$(find dist -type f -name 'cfbartifacts-*' | wc -l)" -eq 10
           mkdir -p image/{amd64,arm64,data}
           touch image/data/.keep
-          cp dist/cfbartifacts-linux-x64 image/amd64/cfbartifacts
-          cp dist/cfbartifacts-linux-arm64 image/arm64/cfbartifacts
+          cp dist/cfbartifacts-server-linux-x64 image/amd64/cfbartifacts-server
+          cp dist/cfbartifacts-server-linux-arm64 image/arm64/cfbartifacts-server
       - uses: docker/login-action@v4
         with:
           registry: ghcr.io

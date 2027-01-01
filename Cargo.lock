@@ -762,7 +762,49 @@ dependencies = [
 
 [[package]]
 name = "cfbartifacts"
-version = "0.1.0"
+version = "0.2.0"
+dependencies = [
+ "anyhow",
+ "axum",
+ "cfbartifacts-common",
+ "chrono",
+ "clap",
+ "clap_complete",
+ "directories",
+ "futures-util",
+ "indicatif",
+ "keyring",
+ "reqwest",
+ "rustls",
+ "serde_json",
+ "sha2 0.10.9",
+ "tar",
+ "tempfile",
+ "tokio",
+ "url",
+ "walkdir",
+ "webbrowser",
+ "zstd",
+]
+
+[[package]]
+name = "cfbartifacts-common"
+version = "0.2.0"
+dependencies = [
+ "anyhow",
+ "base64 0.22.1",
+ "chrono",
+ "rand 0.9.5",
+ "reqwest",
+ "serde_json",
+ "sha2 0.10.9",
+ "url",
+ "webpki-root-certs",
+]
+
+[[package]]
+name = "cfbartifacts-server"
+version = "0.2.0"
 dependencies = [
  "anyhow",
  "aws-sdk-s3",
@@ -770,14 +812,11 @@ dependencies = [
  "axum",
  "base64 0.22.1",
  "bytes",
+ "cfbartifacts-common",
  "chrono",
  "clap",
- "clap_complete",
- "directories",
  "futures-util",
  "http",
- "indicatif",
- "keyring",
  "mime_guess",
  "openidconnect",
  "rand 0.9.5",
@@ -788,17 +827,12 @@ dependencies = [
  "serde",
  "serde_json",
  "sha2 0.10.9",
- "tar",
- "tempfile",
  "tokio",
  "tokio-util",
  "toml",
  "tower-http",
  "url",
- "walkdir",
- "webbrowser",
  "webpki-root-certs",
- "zstd",
 ]
 
 [[package]]
