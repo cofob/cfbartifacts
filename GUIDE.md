@@ -116,6 +116,8 @@ Repeat the command to resume a ticket upload. The CLI reuses the saved ciphertex
 
 ### Transfers and backups
 
+Choose storage before calling `prepare_upload`. Keep `files` for individual downloads, per-file approvals or `cfbartifacts encrypt`. Choose `files-dedup` to reuse unchanged files from previous versions. For a directory with many small files that you restore together, prefer `tar-zst`. Packing saves S3 requests even when compression saves few bytes. You can list the entries, but extracting one requires the whole archive. Start with a full snapshot before using `tar-zst-incremental`.
+
 ```sh
 cfbartifacts upload ./tree --to music/source --storage tar-zst
 cfbartifacts upload ./tree --to music/source --storage tar-zst-incremental

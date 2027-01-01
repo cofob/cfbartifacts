@@ -762,7 +762,7 @@ dependencies = [
 
 [[package]]
 name = "cfbartifacts"
-version = "0.2.0"
+version = "0.2.1"
 dependencies = [
  "anyhow",
  "axum",
@@ -789,7 +789,7 @@ dependencies = [
 
 [[package]]
 name = "cfbartifacts-common"
-version = "0.2.0"
+version = "0.2.1"
 dependencies = [
  "anyhow",
  "base64 0.22.1",
@@ -804,7 +804,7 @@ dependencies = [
 
 [[package]]
 name = "cfbartifacts-server"
-version = "0.2.0"
+version = "0.2.1"
 dependencies = [
  "anyhow",
  "aws-sdk-s3",

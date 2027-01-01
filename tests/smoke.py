@@ -190,6 +190,15 @@ def suite():
     cli("project", "create", p, "--title", "Проект")
     actor = grant({p: {"catalog": True, "upload": True, "download": "ask"}})
     inbox = grant({p: {"upload": True, "download": "deny"}})
+    for method in ("initialize", "server/discover", "tools/list"):
+        result = http("/mcp", {"jsonrpc": "2.0", "id": 1, "method": method}, inbox)["result"]
+        if method == "tools/list":
+            upload = next(t for t in result["tools"] if t["name"] == "prepare_upload")
+            storage = upload["inputSchema"]["properties"]["storage"]
+            assert storage["default"] == "files" and "tar-zst" in upload["description"]
+            assert all(mode in storage["description"] for mode in storage["enum"])
+        else:
+            assert "tar-zst" in result["instructions"] and "encrypt" in result["instructions"]
     encrypted(p, inbox)
     assert mcp(inbox, "list_projects")["items"] == []
     mcp(inbox, "get_project", fail=True, project=p)
