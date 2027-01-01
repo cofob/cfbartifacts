@@ -1,159 +1,27 @@
 # cfbartifacts
 
-A project archive for people and MCP clients. One Rust binary serves the web app, talks to S3 and works as the command line client. A private bucket contains the entire archive and authorization state. You can recover the files with an S3 client, JSON tools and GNU tar.
-
-## Run a server
-
-1. Create a private bucket or reserve a prefix for one instance. Use an account with ListBucket, GetObject, PutObject, ListMultipartUploadParts and AbortMultipartUpload for this prefix. Allow multipart operations. Disable object expiration on completed data. Configure a lifecycle rule for incomplete multipart uploads. Keep the bucket private even when you publish a link.
-2. Create an OIDC client, for example in Keycloak. Use client authentication, standard flow, PKCE S256 and the exact callback `https://artifacts.example.com/auth/callback`. The app handles device codes itself.
-3. Put the server behind an HTTPS proxy. Pass the original Host, allow request bodies up to 600 MiB, turn off request buffering and allow time for S3 verification. Keep access logs free of credentials, public link tokens, authorization codes and presigned URLs.
-4. Configure the service.
-
-```sh
-cfbartifacts setup
-# Edit config.toml. See config.example.toml for the keys.
-cfbartifacts check
-cfbartifacts serve
-```
-
-With a blank `owner_sub`, a successful sign-in displays the subject ID without granting access. Set that ID and restart. Use the same OIDC issuer and subject after moving to another machine.
-
-`CFBARTIFACTS_CONFIG` selects the TOML file. Environment variables override the file, e.g. `CFBARTIFACTS_S3_BUCKET`. Use `CFBARTIFACTS_OIDC_CLIENT_SECRET_FILE` and `CFBARTIFACTS_S3_SECRET_ACCESS_KEY_FILE` for mounted secrets. Environment-only configuration works without a TOML file. The default listener is `127.0.0.1:8080`.
-
-| Provider | Endpoint | Region |
-| --- | --- | --- |
-| Amazon S3 | Leave empty | Bucket region |
-| Cloudflare R2 | `https://<account>.r2.cloudflarestorage.com` | `auto` |
-| Backblaze B2 | `https://s3.<region>.backblazeb2.com` | Bucket region |
-| Local VersityGW | `http://127.0.0.1:18084` | `us-east-1` |
-
-Set `s3_path_style = true` for local endpoints and providers that require it. The CLI must reach the configured endpoint for direct transfers. The web app streams via the service and needs no bucket CORS. For a separate browser client using direct URLs, allow its exact origin, GET, PUT, HEAD, Range and signed request headers, and expose ETag, Content-Length and Content-Range.
-
-### Container
-
-To install without a registry account, download `cfbartifacts-docker-amd64.tar.gz` or `cfbartifacts-docker-arm64.tar.gz` from [GitHub Releases](https://github.com/cofob/cfbartifacts/releases/latest). Verify the file against `SHA256SUMS`, then run `docker load -i cfbartifacts-docker-amd64.tar.gz` with the selected filename. Use the versioned image name printed by Docker in the command below.
-
-```sh
-docker run --rm -p 127.0.0.1:8080:8080 \
-  -v cfbartifacts:/data -v "$PWD/config.toml:/run/config.toml:ro" \
-  -e CFBARTIFACTS_CONFIG=/run/config.toml ghcr.io/cofob/cfbartifacts
-```
-
-Make the configuration readable by UID 10001. The image includes CA certificates and web assets. The server requires no tar executable. For local builds run `scripts/build.sh`, then `scripts/image.sh --load -t cfbartifacts:local`. With a multi-platform builder use `--platform linux/amd64,linux/arm64`.
-
-### NixOS
-
-```nix
-{
-  imports = [ inputs.cfbartifacts.nixosModules.default ];
-  services.cfbartifacts = {
-    enable = true;
-    domain = "artifacts.example.com";
-    configFile = "/run/secrets/cfbartifacts.toml";
-    nginx = true;
-  };
-}
-```
+A self-hosted archive for project files and AI agents. One Rust binary includes the CLI, MCP server and web console. Files, versions and JSON metadata live in S3. SQLite caches the search index.
 
 ## CLI
 
-Download the binary for your OS and CPU from [GitHub Releases](https://github.com/cofob/cfbartifacts/releases/latest) and check it against SHA256SUMS. For local development use the binary under target/debug. Type `cfbartifacts help` or append `--help` to a command.
+[Download a release](https://github.com/cofob/cfbartifacts/releases/latest), verify it against `SHA256SUMS` and put it on your PATH as `cfbartifacts`. Replace the URL below with your server.
 
 ```sh
 cfbartifacts login https://artifacts.example.com
-cfbartifacts project create music --title MusicSync
-cfbartifacts use music
-cfbartifacts upload ./build --to android-release --tag release
-cfbartifacts upload ./build --to android-release --storage files-dedup
-cfbartifacts search "android" --project music
-cfbartifacts versions android-release
-cfbartifacts files android-release@v1
-cfbartifacts download android-release@v1 --file app.apk -o output
-cfbartifacts edit android-release --editor
-cfbartifacts verify android-release
+cfbartifacts project create demo
+cfbartifacts upload ./build --to demo/release
+cfbartifacts search release --project demo
+cfbartifacts download demo/release@v1 -o restored
 ```
 
-Use `project/name@v2`, a unique version ID prefix or `@latest`. A project and artifact have stable slugs. Reusing an artifact name adds a version. The original artifact description stays editable separately from each version. Use `--metadata path.json` for structured metadata, `--dry-run` to inspect input files offline and repeated `--exclude name` to skip directory or file names. Inputs must be regular files and directories with UTF-8 paths. Hidden files are included. Check the selection for secrets before uploading.
-
-The CLI prompts in a terminal. For scripts use `--non-interactive`, `--json` and explicit options. Use `--yes` for deliberate confirmations. Progress goes to stderr. Exit codes are 0 for success, 1 for an operation error and 2 for invalid command syntax. Generate shell completions with `cfbartifacts completions bash`, `zsh`, `fish` or `powershell`.
-
-### Sign-in and profiles
-
-- Local sign-in opens the browser and receives a PKCE callback on a temporary loopback port. SSH and headless Linux use device codes. Force this with `login <url> --device`. Check the code on both devices.
-- The system keyring stores credentials by default. On a headless system explicitly use `--file` for local credentials in a private file. Protect the profile directory with OS permissions. `--session` prints a short-lived access token instead. Pass it as `CFBARTIFACTS_TOKEN` with `--server <url>`. Keep token output out of logs.
-- Use `--profile work`, `auth list`, `auth switch work`, `auth status` and `logout`. Set `CFBARTIFACTS_HOME` to override the local profile and transfer directory. Each connection is independently revocable in the web app.
-- A CLI login has owner access to all files, sharing and approval decisions. Only the web session can administer MCP grants and storage. Use a separate OS user or container for untrusted agents that can run shell commands. A ticket command ignores human credentials, but a process that can read the owner's credentials could use them separately.
-
-### Transfers and backups
-
-```sh
-cfbartifacts upload ./tree --to music/source --storage tar-zst
-cfbartifacts upload ./tree --to music/source --storage tar-zst-incremental
-cfbartifacts restore music/source@latest -o restored
-cfbartifacts transfers
-cfbartifacts resume <transfer-id>
-cfbartifacts cancel <upload-id>
-```
-
-GNU tar is required on the CLI machine for full and incremental tar snapshots. Install GNU tar on Linux, `brew install gnu-tar` on macOS, or use MSYS2 tar or WSL on Windows. Zstandard is built in. Keep the local work directory outside the source. It needs space for the compressed archive until completion. Use a stable source filesystem and quiesce writes before taking snapshots.
-
-A transfer uses equal-sized parts starting at 32 MiB. Keep the source files and local state until the transfer finishes. After interruption the client reconciles parts with S3 and continues downloads from a local partial file. Expired multipart uploads restart for the affected file. Ordinary uploads are checked by reading the object back. Add `--direct` to use five-minute S3 URLs for the payload. Direct uploads record the client's SHA-256 and server-checked size. Download and `verify` perform a full hash check. One transfer ticket can be reused for retries within its scope and lifetime.
+Upload to the same name to create a new version. Use `login <url> --device` over SSH and `resume <transfer-id>` after an interrupted transfer.
 
 ## MCP
 
-Add `https://artifacts.example.com/mcp` as a Streamable HTTP server. The owner chooses projects and a policy in the browser. OAuth uses dynamic registration and PKCE. The default preset for a selected project is Contributor. A project rule replaces the wildcard rule. Wildcard access includes future projects.
+Connect to `https://artifacts.example.com/mcp` over Streamable HTTP. Choose projects and [permissions](GUIDE.md#mcp) in the browser. The default Contributor role lets agents upload files and requires approval for downloads.
 
-| Preset | Catalog | Upload | Download | Other |
-| --- | --- | --- | --- | --- |
-| Inbox | No | New artifacts only | Deny | Generated names |
-| Catalog | Yes | No | Deny | |
-| Contributor | Yes | Yes | Ask | |
-| Reader | Yes | No | Allow | |
-| Maintainer | Yes | Yes | Allow | Edit and archive |
+## Self-hosting
 
-Custom policies also control project management, direct transfer and key locations. Downloads include text, previews and byte ranges. Catalog access exposes descriptions, origins, paths, sizes and checksums. Avoid putting private content in descriptions. Store encryption references under `encryption`, never actual key material.
+Start with a private S3 bucket, an OIDC client and an HTTPS proxy. Follow the [server guide](GUIDE.md#run-a-server) for binary, Docker and NixOS setup.
 
-1. Call `get_permissions`, then `list_projects`, `search` or `list_artifacts` where allowed.
-2. Use `save_text` for a small note or `prepare_upload` with project, name, description, storage and provenance. The result includes installation instructions and a command. Configure `releases_url` if you host binaries yourself.
-3. Supply the returned ticket on stdin to the CLI. Keep the ticket out of the command line and logs. A completed CLI upload finalizes the version. An HTTP client can use the [transfer API](ARCHIVE.md).
-4. Call `prepare_download` with the exact path and reason. If approval is pending, show the owner the request URL. Use `approval_status` after approval. To make an incremental upload under Ask, request only `snapshot.snar` on the latest version and pass its approved request ID as `snapshot_approval` to `prepare_upload` before redeeming it for a download.
-
-```sh
-printf '%s\n' "$TICKET" | cfbartifacts upload --server "$SERVER" --ticket-stdin ./build
-printf '%s\n' "$TICKET" | cfbartifacts download --server "$SERVER" --ticket-stdin -o restored
-```
-
-An approval pins the requesting connection, immutable version and file set. Pending requests expire after 30 minutes. Approval permits one resumable operation for up to 24 hours. Inspect all layers of incremental archives before approving. Revocation blocks new requests. Already signed URLs may work until they expire.
-
-```sh
-cfbartifacts approvals
-cfbartifacts approval show <id>
-cfbartifacts approve <id>
-cfbartifacts deny <id>
-```
-
-### Publishing
-
-Only an owner can publish. Save the link when it is created. S3 retains its hash. A public page shows the chosen title, public description and files. Fixed links pin one version. A live link follows complete owner uploads. A new MCP upload pauses the link until the owner approves that exact version. Incremental archives cannot be shared. Revocation disables the page and subsequent downloads through it.
-
-```sh
-cfbartifacts share create music/android-release@v1 --expires 7d
-cfbartifacts share create music/android-release --latest --file app.apk
-cfbartifacts share list
-cfbartifacts share publish music/android-release <share-id>
-cfbartifacts share revoke <share-id>
-```
-
-## Development
-
-```sh
-nix develop
-(cd web && npm ci && npm run check && npm run build)
-cargo build --locked --examples --bin cfbartifacts
-cargo test --locked
-scripts/test-local.sh
-```
-
-The test script runs VersityGW on 18084, the example OIDC issuer on 9000 and the service on 18083, all on localhost. The example uses OpenSSL 3 to generate a temporary key and signs everyone in. Never deploy it. For Chromium tests set `WEB_TEST=1` with Playwright available to Node and optionally set `CHROMIUM` to the browser executable. Use `CFBARTIFACTS_TEST_EXTERNAL=1` only with a disposable bucket and test credentials. That mode writes to a new prefix and leaves the objects for inspection.
-
-Release automation builds Linux musl and macOS for x64 and arm64 plus Windows x64. A matching `vX.Y.Z` tag runs checks and publishes binaries, checksums and a multi-architecture GHCR image.
+[CLI guide](GUIDE.md#cli) · [Storage and recovery](ARCHIVE.md) · [Development](GUIDE.md#development)
