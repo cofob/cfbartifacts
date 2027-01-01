@@ -101,6 +101,16 @@ const assert = require("node:assert");
     }
     await page.setViewportSize({ width: 1250, height: 800 });
     await page.goto(base + "/artifacts");
+    await button("Record external").click();
+    const external = page.getByRole("dialog");
+    await external.getByLabel("Artifact slug").fill("reference");
+    await external.getByLabel("Title", { exact: true }).fill("Stored elsewhere");
+    await external.getByLabel("Storage location").fill("Cold storage shelf 12");
+    await external.getByRole("button", { name: "Save", exact: true }).click();
+    await linkTo("Stored elsewhere").first().click();
+    await page.getByText("Cold storage shelf 12", { exact: true }).first().waitFor();
+    assert.strictEqual(await button("Share").count(), 0);
+    await page.goto(base + "/artifacts");
     await page.getByRole("button", { name: "Upload", exact: true }).click();
     const modal = page.getByRole("dialog");
     await modal.getByLabel("Artifact slug").fill("web-check");

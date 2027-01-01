@@ -246,6 +246,7 @@
       if (modal === "Edit project") await api("update_project", draft);
       if (modal === "Edit artifact") await api("update_artifact", { ...draft, artifact });
       if (modal === "Upload") await upload(draft, files, (v) => (progress = v));
+      if (modal === "External artifact") await api("save_fileless", draft);
       if (modal === "Access") await api("set_policy", { id: draft.id, policy });
       if (modal === "Share") {
         const { title, description, path, latest, version } = draft;
@@ -275,15 +276,16 @@
       else done = true;
     });
   }
-  const startUpload = () =>
-    edit("Upload", {
+  const startRecord = (external: boolean) =>
+    edit(external ? "External artifact" : "Upload", {
       project: info.project || project || projects.find((p) => !p.archived)?.id || projects[0]?.id,
       name: artifact.split("/")[1] || "",
       title: info.meta?.title || "",
       description: info.meta?.description || "",
       tags: [...(info.meta?.tags || [])],
-      storage: "files",
+      storage: external ? info.meta?.storage || "" : "files",
     });
+  const startUpload = () => startRecord(false);
   const signOut = () =>
     run(async () => {
       await api("logout");
@@ -377,14 +379,18 @@
                       onclick={() => change(info.archived ? "unarchive" : "archive", { artifact })}
                       >{info.archived ? "Restore" : "Archive"}</Button
                     >
+                    <Button variant="secondary" onclick={() => startRecord(true)}>Record external version</Button>
                     <Button onclick={startUpload}
                       >{#snippet leading()}<Upload size={16} />{/snippet}Upload version</Button
                     >
                   </div>
                 {:else if !artifact && ["artifacts", "overview"].includes(page)}
+                  <div class="buttons">
+                  <Button variant="secondary" disabled={!projects.length} onclick={() => startRecord(true)}>Record external</Button>
                   <Button disabled={!projects.length} onclick={startUpload}
                     >{#snippet leading()}<Upload size={16} />{/snippet}Upload</Button
                   >
+                  </div>
                 {/if}
               </header>
 
@@ -684,7 +690,7 @@
                     description="A short name for addresses and the CLI. It cannot change."
                     bind:value={draft.project}
                   />{/if}
-                {#if modal === "Upload"}
+                {#if modal === "Upload" || modal === "External artifact"}
                   <Select
                     label="Project"
                     options={projects.map((p) => ({ label: p.id, value: p.id }))}
@@ -695,14 +701,20 @@
                     bind:value={draft.name}
                     description="Use an existing slug to create a new version."
                   />
-                  <Select
+                  {#if modal === "External artifact"}
+                    <Textarea
+                      label="Storage location"
+                      description="Where is the artifact kept? The catalog shows this note. Omit credentials and signed links. No files will be copied."
+                      bind:value={draft.storage}
+                    />
+                  {:else}<Select
                     label="Storage"
                     options={[
                       { value: "files", label: "Files" },
                       { value: "files-dedup", label: "Reuse unchanged files" },
                     ]}
                     bind:value={draft.storage}
-                  />
+                  />{/if}
                 {/if}
                 <TextField label="Title" bind:value={draft.title} />
                 <Textarea label="Description" bind:value={draft.description} />
@@ -736,7 +748,7 @@
               type="submit"
               form="dialog-form"
               loading={busy}
-              disabled={modal === "Upload" && !files.length}
+              disabled={(modal === "Upload" && !files.length) || (modal === "External artifact" && (!draft.storage?.trim() || !draft.title?.trim()))}
               >{modal === "Share"
                 ? "Create public link"
                 : modal === "Upload"

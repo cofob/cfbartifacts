@@ -4,6 +4,7 @@
     Badge,
     Button,
     CodeBlock,
+    CopyButton,
     DescriptionList,
     EmptyState,
     Inline,
@@ -40,6 +41,7 @@
   let packedFiles = $state.raw<{ source?: Source; error?: string }>({});
   const ver = $derived(versions.find((v) => v.id === view.version) ?? versions[0]);
   const native = $derived(!!ver?.storage.startsWith("tar-"));
+  const external = $derived(ver?.storage === "fileless");
   const physical = $derived(ver && stored(info.id, ver));
   const parent = $derived(versions.find((v) => v.id === ver?.parent));
   const raw = $derived(
@@ -51,7 +53,7 @@
   // Strings, so that the archive loads again only when one of them changes.
   const archive = $derived(native ? "" : view.archive);
   const versionId = $derived(ver?.id || "");
-  const inArchive = $derived(native || !!archive);
+  const inArchive = $derived(!external && (native || !!archive));
 
   $effect(() => {
     void attempt;
@@ -99,7 +101,14 @@
           {#if parent}<Link href={href({ version: parent.id, archive: "", dir: "" })}>version {parent.number}</Link
             >{:else}its parent version{/if}.</Alert
         >{/if}
-      {#if !inArchive}
+      {#if external}
+        <Inline>
+          <strong>Storage location</strong>
+          <CopyButton value={ver.meta.storage} copyLabel="Copy location" />
+        </Inline>
+        <div class="location">{ver.meta.storage}</div>
+        <Text tone="muted">Only the metadata is stored here. Access to the files is managed separately.</Text>
+      {:else if !inArchive}
         {#key versionId}<FileBrowser
             source={physical!}
             label="Version files"
@@ -168,7 +177,7 @@
             <td>{date(v.completed)}</td>
             <td class="wide">{v.storage}</td>
             <td class="wide" data-numeric>{(v.entries?.length || v.files.length).toLocaleString("en")}</td>
-            <td data-numeric>{formatBytes(total(v.files))}</td>
+            <td data-numeric>{v.storage === "fileless" ? "External" : formatBytes(total(v.files))}</td>
           </tr>
         {/each}
       </tbody>
@@ -204,11 +213,12 @@
       <Inline>
         <Badge>{ver.storage}</Badge>
         {#if ver.meta?.encryption}<Badge tone="info">Encrypted</Badge>{/if}
-        <Text as="span" tone="muted" size="sm"
+        {#if external}<Text as="span" tone="muted" size="sm">Stored externally</Text>
+        {:else}<Text as="span" tone="muted" size="sm"
           >{count(ver.files.length, native ? "object" : "file")} · {formatBytes(total(ver.files))} stored</Text
-        >
+        >{/if}
       </Inline>
-      <div class="buttons">
+      {#if !external}<div class="buttons">
         {#if raw && physical}<Button
             variant="secondary"
             href={physical.href!(raw)}
@@ -220,14 +230,14 @@
           title={ver.storage === "tar-zst-incremental" ? "Incremental versions cannot be shared" : undefined}
           onclick={() => onshare(ver)}>Share</Button
         >
-      </div>
+      </div>{/if}
     </div>
     <Tabs
       label="Version"
       scrollable
       bind:value={tab}
       tabs={[
-        { id: "files", label: native ? "Contents" : "Files", content: files },
+        { id: "files", label: external ? "Location" : native ? "Contents" : "Files", content: files },
         ...(native ? [{ id: "objects", label: "Stored files", content: objects }] : []),
         { id: "versions", label: "Versions (" + versions.length + ")", content: history_ },
         { id: "details", label: "Details", content: details },
@@ -238,6 +248,10 @@
 {/if}
 
 <style>
+  .location {
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+  }
   .page {
     display: grid;
     grid-template-columns: minmax(0, 1fr);

@@ -129,6 +129,17 @@ cfbartifacts cancel <upload-id>
 
 GNU tar is required on the CLI machine for full and incremental tar snapshots. Install GNU tar on Linux, `brew install gnu-tar` on macOS, or use MSYS2 tar or WSL on Windows. Zstandard is built in. Keep the local work directory outside the source. It needs space for the compressed archive until completion. Use a stable source filesystem and quiesce writes before taking snapshots.
 
+### Record an artifact stored elsewhere
+
+Select **Record external** or call the MCP tool `save_fileless` with `project`, `name`, `title` and `storage`. Describe where the export lives and how to retrieve it. Reuse its name to record a new location.
+
+```sh
+cfbartifacts fileless --to music/export --title "Studio masters" --storage "Offsite disk 3, folder Masters/2027"
+cfbartifacts show music/export@v1
+```
+
+Only metadata goes to S3. The location is searchable and visible to anyone with catalog access. Keep secrets and signed links out of it. The service never fetches the external data, issues a transfer ticket for it or publishes it. A version stores the mode in `storage` (`fileless`) and the location in `meta.storage`.
+
 ### Browse an archive
 
 Open an artifact and choose a version. Browse a snapshot directly, or click a `.tar.zst` or `.tzst` file. Filter by path, click a file to preview it, or select files and folders across directories. **Download selected** returns one file as-is or a ZIP with relative paths. The original archive remains available.

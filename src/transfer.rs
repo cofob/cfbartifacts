@@ -99,7 +99,7 @@ pub fn meta(v: &Value) -> Value {
     }
     m
 }
-pub async fn prepare(db: &mut Store, c: &Config, a: &Actor, v: &Value) -> Result<Value> {
+fn upload_record(db: &Store, a: &Actor, v: &Value, mode: &str) -> Result<Value> {
     let p = s(v, "project");
     a.require(p, "upload")?;
     ensure!(slug(p) && db.docs.contains_key(&project(p)), "Not found");
@@ -107,14 +107,41 @@ pub async fn prepare(db: &mut Store, c: &Config, a: &Actor, v: &Value) -> Result
     let name = if a.can(p, "catalog") && !s(v, "name").is_empty() { s(v, "name") } else { &id[..12] };
     ensure!(slug(name), "Invalid artifact name");
     let target = format!("{p}/{name}");
+    let append = db.docs.contains_key(&artifact(&target));
+    ensure!(a.can(p, "catalog") || (!append && matches!(mode, "files" | "tar-zst" | "fileless")), "Forbidden");
+    Ok(json!({
+        "id":id, "project":p, "artifact":target, "append":append, "storage":mode, "meta":meta(v),
+        "submitted":timestamp(), "actor":a.id, "connector":a.name, "source":a.kind
+    }))
+}
+pub async fn fileless(db: &mut Store, a: &Actor, v: &Value) -> Result<Value> {
+    let mut record = upload_record(db, a, v, "fileless")?;
+    let location = s(v, "storage").trim();
+    ensure!(
+        !location.is_empty() && location.len() <= 8192,
+        "Describe the external storage location (up to 8192 bytes)"
+    );
+    ensure!(!s(v, "title").trim().is_empty(), "Supply a title");
+    record["meta"]["storage"] = json!(location);
+    record["started"] = record["submitted"].clone();
+    record["entries"] = json!([]);
+    record["version"] = json!(format!("{}-{}", chrono::Utc::now().format("%Y-%m-%dT%H%M%SZ"), s(&record, "id")));
+    commit_version(db, &record, vec![]).await?;
+    db.get(&version(s(&record, "artifact"), s(&record, "version")))
+}
+pub async fn prepare(db: &mut Store, c: &Config, a: &Actor, v: &Value) -> Result<Value> {
     let mode = match s(v, "storage") {
         "" => "files",
         x => x,
     };
     ensure!(matches!(mode, "files" | "files-dedup" | "tar-zst" | "tar-zst-incremental"), "Unknown storage mode");
-    let append = db.docs.contains_key(&artifact(&target));
-    ensure!(a.can(p, "catalog") || (!append && matches!(mode, "files" | "tar-zst")), "Forbidden");
-    let mut t = json!({"id":id,"direction":"upload","status":"pending","append":append,"project":p,"artifact":target,"storage":mode,"meta":meta(v),"submitted":timestamp(),"actor":a.id,"connector":a.name,"source":a.kind,"expires":now()+86400,"direct":yes(v,"direct")});
+    let p = s(v, "project");
+    let mut t = upload_record(db, a, v, mode)?;
+    let target = s(&t, "artifact").to_owned();
+    t["direction"] = json!("upload");
+    t["status"] = json!("pending");
+    t["expires"] = json!(now() + 86400);
+    t["direct"] = json!(yes(v, "direct"));
     if mode == "tar-zst-incremental" {
         let last = db.resolve(&target, "latest")?;
         ensure!(s(&last, "storage").starts_with("tar-"), "Start with a full tar-zst version");
@@ -133,7 +160,7 @@ pub async fn prepare(db: &mut Store, c: &Config, a: &Actor, v: &Value) -> Result
                     && req["expires"].as_i64().unwrap_or_default() > now(),
                 "Forbidden"
             );
-            req["transfer"] = json!(id);
+            req["transfer"] = t["id"].clone();
             db.save(k, req).await?;
             t["snapshot_approval"] = json!(rid);
         } else {
@@ -339,17 +366,39 @@ pub async fn finish(db: &mut Store, t: &mut Value) -> Result<Value> {
             }
             files.push(file)
         }
-        let index = db.versions(&a).len() + 1;
-        let v = json!({"key_prefix":db.bucket.prefix,"kind":"version","id":tag,"number":index,"project":t["project"],"artifact":a,"storage":t["storage"],"parent":t["parent"],"meta":t["meta"],"submitted":t["submitted"],"started":t["started"],"completed":timestamp(),"actor":t["actor"],"source":t["source"],"connector":t["connector"],"files":files,"entries":t["entries"],"restore":if t["storage"]=="tar-zst-incremental"{"Apply full then incremental archives in order with GNU tar --listed-incremental=/dev/null"}else{"Download files or extract full.tar.zst"}});
-        if !db.docs.contains_key(&artifact(&a)) {
-            db.save(artifact(&a),json!({"kind":"artifact","first_upload":t["id"],"project":t["project"],"id":a,"meta":t["meta"],"created":timestamp(),"archived":false})).await?
-        }
-        db.save(version(&a, &tag), v).await?;
-        db.event(s(t, "actor"), "uploaded", &a).await?;
+        commit_version(db, t, files).await?;
     }
     t["status"] = json!("complete");
     db.save(internal("uploads", s(t, "id")), t.clone()).await?;
     Ok(visible(t))
+}
+async fn commit_version(db: &mut Store, t: &Value, files: Vec<Value>) -> Result<()> {
+    let a = s(t, "artifact");
+    let tag = s(t, "version");
+    let index = db.versions(a).len() + 1;
+    let restore = match s(t, "storage") {
+        "fileless" => "See meta.storage for the external location",
+        "tar-zst-incremental" => {
+            "Apply full then incremental archives in order with GNU tar --listed-incremental=/dev/null"
+        }
+        _ => "Download files or extract full.tar.zst",
+    };
+    let v = json!({
+        "key_prefix":db.bucket.prefix, "kind":"version", "id":tag, "number":index, "project":t["project"],
+        "artifact":a, "storage":t["storage"], "parent":t["parent"], "meta":t["meta"], "submitted":t["submitted"],
+        "started":t["started"], "completed":timestamp(), "actor":t["actor"], "source":t["source"],
+        "connector":t["connector"], "files":files, "entries":t["entries"], "restore":restore
+    });
+    if !db.docs.contains_key(&artifact(a)) {
+        // Locations are version-specific. The artifact view resolves the latest one.
+        let mut metadata = t["meta"].clone();
+        if let Some(fields) = metadata.as_object_mut() {
+            fields.remove("storage");
+        }
+        db.save(artifact(a),json!({"kind":"artifact","first_upload":t["id"],"project":t["project"],"id":a,"meta":metadata,"created":timestamp(),"archived":false})).await?
+    }
+    db.save(version(a, tag), v).await?;
+    db.event(s(t, "actor"), "uploaded", a).await
 }
 pub async fn abort(db: &mut Store, t: &mut Value) -> Result<Value> {
     ensure!(t["direction"] == "upload", "Forbidden");
@@ -463,6 +512,7 @@ async fn upload(State(app): State<App>, Path((i, n)): Path<(usize, i32)>, h: Hea
     )
 }
 pub fn selection(db: &Store, version: &Value, path: &str) -> Result<Vec<Value>> {
+    ensure!(version["storage"] != "fileless", "Fileless version. See meta.storage for the external location");
     let mut layers = vec![version.clone()];
     while !s(layers.last().unwrap(), "parent").is_empty() && path.is_empty() {
         let prev = s(layers.last().unwrap(), "parent");

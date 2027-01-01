@@ -91,6 +91,16 @@ enum Cmd {
     Cat { artifact: String, path: String },
     /// Add files or a directory as an immutable version
     Upload(Upload),
+    /// Record an artifact stored elsewhere without uploading files
+    Fileless {
+        #[arg(long)]
+        to: String,
+        /// External location or retrieval instructions visible in the catalog
+        #[arg(long)]
+        storage: String,
+        #[command(flatten)]
+        meta: Meta,
+    },
     /// Encrypt locally with GnuPG and upload ciphertext, or save it with -o
     Encrypt(encrypt::Encrypt),
     /// Download the stored files, including archive layers
@@ -474,6 +484,19 @@ pub async fn run() -> Result<()> {
             let (op, args) = match &o.cmd {
                 Cmd::Whoami | Cmd::Auth(Auth::Status) => ("whoami", json!({})),
                 Cmd::Projects => ("list_projects", json!({})),
+                Cmd::Fileless { to, storage, meta } => {
+                    let dest = c.target(to);
+                    let (p, name) = dest.split_once('/').context("Specify --to project/name")?;
+                    ensure!(slug(p) && slug(name), "Specify --to project/name");
+                    let mut v = meta.value()?;
+                    v["project"] = json!(p);
+                    v["name"] = json!(name);
+                    if s(&v, "title").trim().is_empty() {
+                        v["title"] = json!(name);
+                    }
+                    v["storage"] = json!(storage);
+                    ("save_fileless", v)
+                }
                 Cmd::Project(Project::Show { name }) => ("get_project", json!({"project":name})),
                 Cmd::Project(Project::Create { name, meta } | Project::Edit { name, meta }) => {
                     let mut v = meta.value()?;

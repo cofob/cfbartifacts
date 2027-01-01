@@ -63,6 +63,12 @@ fn clean(mut v: Value, a: &Actor, p: &str) -> Value {
     sanitize(&mut v, a.can(p, "encryption_info"));
     v
 }
+fn latest_metadata(row: &mut Value, last: &Value) {
+    row["storage"] = last["storage"].clone();
+    if last["storage"] == "fileless" {
+        row["meta"]["storage"] = last["meta"]["storage"].clone();
+    }
+}
 fn artifact_ref(db: &Store, a: &Actor, input: &str) -> Result<String> {
     let mut ids = db
         .docs
@@ -169,7 +175,10 @@ async fn run(app: &App, db: &mut Store, a: &Actor, op: &str, v: &Value) -> Resul
                 {
                     row["latest"] = last["number"].clone();
                     row["updated"] = last["completed"].clone();
-                    row["size"] = json!(arr(&last, "files").iter().filter_map(|f| f["size"].as_u64()).sum::<u64>());
+                    latest_metadata(&mut row, &last);
+                    if last["storage"] != "fileless" {
+                        row["size"] = json!(arr(&last, "files").iter().filter_map(|f| f["size"].as_u64()).sum::<u64>());
+                    }
                 }
                 for tag in arr(&row["meta"], "tags") {
                     if let Some(tag) = tag.as_str() {
@@ -233,6 +242,7 @@ async fn run(app: &App, db: &mut Store, a: &Actor, op: &str, v: &Value) -> Resul
             ));
         }
         "prepare_upload" => return transfer::prepare(db, c, a, v).await,
+        "save_fileless" => return Ok(clean(transfer::fileless(db, a, v).await?, a, p)),
         "save_text" => return transfer::text(db, c, a, v).await,
         "transfers" => {
             return Ok(json!(
@@ -319,6 +329,7 @@ async fn run(app: &App, db: &mut Store, a: &Actor, op: &str, v: &Value) -> Resul
                 ensure!(
                     sh["version"] == "latest"
                         && latest["storage"] != "tar-zst-incremental"
+                        && latest["storage"] != "fileless"
                         && latest["id"] == v["version"],
                     "Check latest version"
                 );
@@ -336,7 +347,12 @@ async fn run(app: &App, db: &mut Store, a: &Actor, op: &str, v: &Value) -> Resul
     let key = artifact(&target);
     let mut art = db.get(&key)?;
     match op {
-        "get_artifact" => return Ok(clean(art, a, p)),
+        "get_artifact" => {
+            if let Ok(last) = db.resolve(&target, "latest") {
+                latest_metadata(&mut art, &last);
+            }
+            return Ok(clean(art, a, p));
+        }
         "list_versions" => return Ok(clean(json!(db.versions(&target)), a, p)),
         "archive" | "unarchive" | "update_artifact" | "add_tags" | "link_artifacts" => {
             if matches!(op, "archive" | "unarchive") {
@@ -366,7 +382,13 @@ async fn run(app: &App, db: &mut Store, a: &Actor, op: &str, v: &Value) -> Resul
     let path = s(v, "path");
     match op {
         "get_version" => Ok(clean(ver, a, p)),
+        "list_files" if ver["storage"] == "fileless" => {
+            Ok(json!({"files":[],"entries":[],"storage":ver["meta"]["storage"],"fileless":true}))
+        }
         "list_files" => Ok(clean(json!({"files":ver["files"],"entries":ver["entries"]}), a, p)),
+        "get_restore_instructions" if ver["storage"] == "fileless" => {
+            Ok(json!({"version":ver["id"],"restore":ver["meta"]["storage"],"storage":"fileless"}))
+        }
         "get_restore_instructions" => {
             Ok(json!({"version":ver["id"],"restore":ver["restore"],"storage":ver["storage"],"parent":ver["parent"]}))
         }

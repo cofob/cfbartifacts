@@ -200,6 +200,24 @@ def suite():
         else:
             assert "tar-zst" in result["instructions"] and "encrypt" in result["instructions"]
     encrypted(p, inbox)
+    ref = p + "/outside"
+    location = "Offsite vault, shelf 42"
+    count = len(api("transfers"))
+    record = dict(project=p, name="outside", title="External export", storage=location)
+    version = mcp(actor, "save_fileless", **record)
+    assert version["storage"] == "fileless" and version["meta"]["storage"] == location
+    assert version["files"] == [] and version["source"] == "mcp" and not version.get("ticket")
+    assert mcp(inbox, "save_fileless", **record)["artifact"] != ref
+    mcp(actor, "save_fileless", fail=True, **{**record, "storage": " "})
+    newer = cli("fileless", "--to", ref, "--storage", "Offsite shelf 43")
+    assert newer["number"] == 2 and len(api("transfers")) == count
+    assert cli("show", ref)["meta"]["storage"] == "Offsite shelf 43"
+    assert cli("show", ref + "@v1")["meta"]["storage"] == location
+    assert any(v.get("artifact") == ref for v in cli("search", "Offsite"))
+    assert mcp(actor, "list_files", artifact=ref)["fileless"]
+    mcp(actor, "prepare_download", artifact=ref, fail=True)
+    http("/api/create_share", {"artifact": ref}, status=400)
+    print("Fileless versions, storage search and access checks OK")
     assert mcp(inbox, "list_projects")["items"] == []
     mcp(inbox, "get_project", fail=True, project=p)
     mcp(inbox, "save_text", project=p, name="note", text="inbox", title="Inbox")

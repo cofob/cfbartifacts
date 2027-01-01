@@ -10,6 +10,7 @@ A self-hosted archive for project files and AI agents. The compact `cfbartifacts
 cfbartifacts login https://artifacts.example.com
 cfbartifacts project create demo
 cfbartifacts upload ./build --to demo/release
+cfbartifacts fileless --to demo/export --storage 'Offsite backup, shelf 42'
 cfbartifacts search release --project demo
 cfbartifacts download demo/release@v1 -o restored
 ```

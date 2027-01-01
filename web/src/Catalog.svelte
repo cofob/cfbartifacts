@@ -87,6 +87,7 @@
                       : artifactUrl(row.artifact || row.id)}>{row.meta?.title || row.id}</Link
                 >
                 {#if row.archived}<Badge size="sm">Archived</Badge>{/if}
+                {#if row.storage === "fileless"}<Badge size="sm">External</Badge>{/if}
               </div>
               <span class="meta">{row.kind === "version" ? row.artifact : row.id}</span>
               {#if row.meta?.description && projects}<span class="description">{row.meta.description}</span>{/if}

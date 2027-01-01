@@ -41,6 +41,12 @@ const TOOLS: &[(&str, &str, &str, &str)] = &[
         "Reuse a stable name to add versions. Choose storage before requesting a ticket. Prefer tar-zst for many small files restored together and files for selective access or encryption. For incremental uploads with Ask access, request snapshot.snar from the latest version and pass the approved ID as snapshot_approval. Send the ticket on stdin to the CLI.",
     ),
     ("save_text", "upload", "*project name *title description path *text", "Save up to 1 MiB of UTF-8 directly."),
+    (
+        "save_fileless",
+        "upload",
+        "*project name *title description *storage",
+        "Record an artifact kept elsewhere. Describe where to find it in storage. Reuse the name for a new immutable version. No files are fetched or copied. The location is visible in the catalog.",
+    ),
     ("upload_status", "upload", "*id", "Inspect your upload."),
     ("resume", "upload", "*id", "Renew a ticket for your transfer."),
     ("complete_upload", "upload", "*id", "Finish a multipart upload after all files have arrived."),
@@ -65,13 +71,14 @@ fn tools(a: &Actor) -> Vec<Value> {
     TOOLS.iter().filter(|(_,r,_,_)|r.is_empty()||a.any(r)).map(|(name,_,fields,description)|{
  let mut props=json!({});let mut required=vec![];
  let mut fields=fields.to_string();
- if matches!(*name,"prepare_upload"|"save_text"){fields.push_str(" summary contents tags harness model session task created_at repository branch commit links encryption custom")}
+ if matches!(*name,"prepare_upload"|"save_text"|"save_fileless"){fields.push_str(" summary contents tags harness model session task created_at repository branch commit links encryption custom")}
  for field in fields.split_whitespace(){
  let key=field.trim_start_matches('*');if field.starts_with('*'){required.push(key)}
  props[key]=match key{
  "tags"|"links"=>json!({"type":"array","items":{"type":"string"}}),
  "direct"|"archived"=>json!({"type":"boolean"}),
  "custom"|"encryption"=>json!({"type":"object","description":"Metadata only. Never include secret material."}),
+ "storage" if *name=="save_fileless"=>json!({"type":"string","minLength":1,"description":"External storage location and retrieval instructions. Omit tokens, private keys and signed URLs."}),
  "storage"=>json!({"type":"string","default":"files","description":STORAGE_GUIDE,"enum":["files","files-dedup","tar-zst","tar-zst-incremental"]}),
  "artifact"=>json!({"type":"string","description":"project/name"}),
  _=>json!({"type":"string"})
@@ -82,6 +89,7 @@ fn tools(a: &Actor) -> Vec<Value> {
 }
 const INSTRUCTIONS: &str = "Archive project artifacts and their provenance. Check get_permissions. Record the connector context, \
     harness, model, creation time, contents and restore instructions when known. Use save_text for non-sensitive notes. \
+    For artifacts stored elsewhere, use save_fileless with a non-secret storage location. \
     Before prepare_upload, choose storage by how the data will be restored. For many small files restored together, \
     prefer tar-zst to reduce S3 requests. Keep files for individual downloads and approvals. \
     For private data request a files ticket, then run cfbartifacts encrypt PATH --ticket-stdin --server SERVER --key PUBLIC_KEY --recipient VERIFIED_PRIMARY_FINGERPRINT. \
