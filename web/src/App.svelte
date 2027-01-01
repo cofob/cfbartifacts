@@ -1,102 +1,121 @@
 <script lang="ts">
   import { onMount } from "svelte";
   import {
+    Alert,
     AppShell,
+    Badge,
+    Breadcrumbs,
+    Button,
+    Card,
+    Checkbox,
+    Code,
+    CodeBlock,
+    ConfirmDialog,
+    Container,
+    CopyButton,
+    DescriptionList,
+    Dialog,
+    EmptyState,
+    FileUpload,
+    Heading,
+    Inline,
+    Link,
+    Navbar,
+    Progress,
+    RelativeTime,
+    SearchField,
+    Section,
+    Select,
     Sidebar,
+    Skeleton,
     SkipLink,
+    Stack,
+    Stat,
+    Table,
+    Tag,
+    TagsInput,
+    Text,
+    Textarea,
+    TextField,
     ThemeProvider,
     ThemeToggle,
     ToastProvider,
-    Container,
-    Section,
-    Stack,
-    Inline,
-    Heading,
-    Text,
-    Button,
-    SearchField,
-    Table,
-    TextField,
-    Textarea,
-    TagsInput,
-    Select,
-    Checkbox,
-    FileUpload,
-    Progress,
-    Badge,
-    Alert,
-    DescriptionList,
-    Stat,
-    Dialog,
-    Timeline,
-    Tree,
-    Spinner,
-    CopyButton,
-    EmptyState,
-    Link,
     toast,
   } from "@cofob2/design-system-svelte";
-  import { formatBytes } from "@cofob2/design-system-css";
+  import { formatBytes, type TableSort } from "@cofob2/design-system-css";
   import {
     Archive,
-    Folder,
-    Files,
     ArrowLeftRight,
-    ShieldCheck,
-    Link2,
-    Plug,
-    History,
     Database,
+    Download,
+    Files,
+    Folder,
+    History,
     LayoutDashboard,
+    Link2,
+    LogOut,
+    Plug,
+    ShieldCheck,
+    Upload,
   } from "@lucide/svelte";
-  import { api, request, upload, tree, type Row } from "./api";
+  import { api, request, upload, type Row } from "./api";
+  import { base } from "./files";
+  import { artifactUrl, count, date, pretty, total, zone } from "./format";
+  import ArtifactPage from "./ArtifactPage.svelte";
+  import Catalog from "./Catalog.svelte";
   import Policy from "./Policy.svelte";
+  import Records from "./Records.svelte";
+
   const params = new URLSearchParams(location.search);
   const page = location.pathname.split("/")[1] || "overview";
   const share = page === "s" ? location.pathname.split("/")[2] : "";
   const artifact = params.get("artifact") || "";
-  const project = params.get("project") || "";
-  const pages = [
-    "Overview",
-    "Projects",
-    "Artifacts",
-    "Transfers",
-    "Approvals",
-    "Shares",
-    "Connections",
-    "Activity",
-    "Storage",
-  ];
+  const about: Record<string, string> = {
+    overview: "",
+    projects: "Groups of artifacts. Access rules apply to projects.",
+    artifacts: "Everything in the archive, with all versions.",
+    transfers: "Uploads and downloads of the CLI, the browser and connected agents.",
+    approvals: "Agents with “Ask every time” wait here before they download.",
+    shares: "Links that work without an account.",
+    connections: "Browsers, command lines and agents with access to the archive.",
+    activity: "The last 500 events.",
+    storage: "Use of the S3 bucket.",
+  };
+  const label = (p: string) => p[0]!.toUpperCase() + p.slice(1);
 
   let me = $state<Row>({}),
     projects = $state<Row[]>([]),
     rows = $state<Row[]>([]),
-    versions = $state<Row[]>([]);
-  let approvals = $state<Row[]>([]),
+    versions = $state<Row[]>([]),
+    approvals = $state<Row[]>([]),
+    names = $state<Row>({}),
     stats = $state<Row>({}),
     info = $state<Row>({}),
     draft = $state<Row>({});
-  let version = $state(""),
-    selected = $state<string[]>([]),
-    error = $state(""),
+  let error = $state(""),
     busy = $state(false),
-    loading = $state(true);
-  let query = $state(""),
-    sort = $state("updated"),
-    archived = $state(false),
-    checked = $state<string[]>([]);
+    loading = $state(true),
+    searching = $state(false);
+  let project = $state(params.get("project") || ""),
+    query = $state(params.get("q") || ""),
+    archived = $state(params.get("archived") === "1"),
+    checked = $state<readonly string[]>([]),
+    sort = $state<TableSort | null>({ column: "updated", direction: "descending" }),
+    filter = $state(""),
+    limit = $state(100);
   let modal = $state(""),
     progress = $state(0),
-    files = $state<File[]>([]),
-    preview = $state(""),
-    picture = $state("");
+    files = $state<File[]>([]);
   let code = $state(""),
     consent = $state<Row>({}),
     policy = $state<Row>({}),
     done = $state(false);
-  let ver = $derived(versions.find((v) => v.id === version));
-  let pending = $derived(approvals.filter((v) => v.status === "pending" && v.expires * 1000 > Date.now()));
-  let title = $derived(
+  type Question = { title: string; description: string; label: string; op: string; value: Row };
+  let question = $state.raw<Question>({ title: "", description: "", label: "", op: "", value: {} }),
+    asking = $state(false);
+
+  const pending = $derived(approvals.filter((v) => v.status === "pending" && v.expires * 1000 > Date.now()));
+  const title = $derived(
     share
       ? info.title || "Shared files"
       : artifact
@@ -105,24 +124,18 @@
           ? "Authorize connection"
           : page === "device"
             ? "Sign in on a device"
-            : pages.find((p) => p.toLowerCase() === page) || "Archive",
+            : page in about
+              ? label(page)
+              : "Page not found",
   );
-  const sorted = $derived(
-    [...rows].sort((a, b) =>
-      sort === "size"
-        ? (b.size || 0) - (a.size || 0)
-        : sort === "name"
-          ? a.id.localeCompare(b.id)
-          : (b.updated || b.created || "").localeCompare(a.updated || a.created || ""),
-    ),
+  const filtered = $derived(
+    !!(query.trim() || project || archived),
   );
-  const pretty = (v: any) => JSON.stringify(v, null, 2);
-  const date = (v: any) => (v ? new Date(typeof v === "number" ? v * 1000 : v).toLocaleString() : "—");
-  const fields = (v: Row) =>
-    Object.entries(v)
-      .filter(([, v]) => v !== null && v !== "")
-      .map(([term, x]) => ({ term, description: typeof x === "object" ? pretty(x) : String(x) }));
-  const url = (id: string) => "/artifacts?artifact=" + encodeURIComponent(id);
+  const events = $derived.by(() => {
+    const q = filter.trim().toLowerCase();
+    return rows.filter((r) => [r.action, r.target, names[r.actor] || r.actor].join(" ").toLowerCase().includes(q));
+  });
+
   function edit(name: string, data: Row = {}) {
     error = "";
     progress = 0;
@@ -151,6 +164,7 @@
       busy = false;
     }
   }
+  let turn = 0;
   async function load() {
     if (share) {
       info = await request("/public/" + share);
@@ -165,37 +179,66 @@
       consent = await api("consent", { request: params.get("request") });
       return;
     }
-    if (page === "device") return;
+    if (page === "device" || !(page in about)) return;
     if (artifact) {
-      [info, versions] = await Promise.all([
-        api("get_artifact", { artifact }),
-        api("list_versions", { artifact }),
-      ]);
-      versions.reverse();
-      version = versions[0]?.id || "";
+      const [a, v] = await Promise.all([api("get_artifact", { artifact }), api("list_versions", { artifact })]);
+      info = a;
+      versions = v.reverse();
       return;
     }
-    if (page === "overview" || page === "artifacts") {
-      rows = await api(query.trim() ? "search" : "list_artifacts", { project, archived, query });
-      if (page === "overview") stats = await api("storage");
-    } else if (page === "projects") rows = projects;
-    else if (page === "approvals")
-      rows = approvals.sort(
+    if (page === "overview") [rows, stats] = await Promise.all([api("list_artifacts"), api("storage")]);
+    else if (page === "artifacts") await search();
+    else if (page === "projects") {
+      const list: Row[] = await api("list_artifacts", { archived: true });
+      rows = projects.map((p) => ({ ...p, count: list.filter((a) => a.project === p.id).length }));
+    } else if (page === "approvals")
+      rows = [...approvals].sort(
         (a, b) => Number(b.id === params.get("request")) - Number(a.id === params.get("request")),
       );
     else if (page === "storage") info = await api("storage");
-    else rows = await api(page === "activity" ? "events" : page);
+    else if (page === "activity") {
+      const [list, connections] = await Promise.all([api("events"), api("connections")]);
+      names = Object.fromEntries(connections.map((c: Row) => [c.id, c.name]));
+      rows = list;
+    } else rows = await api(page);
+  }
+  async function search() {
+    const current = ++turn;
+    searching = true;
+    try {
+      const list = await api(query.trim() ? "search" : "list_artifacts", { project, archived, query });
+      // A slow answer must not replace a newer one.
+      if (current !== turn) return;
+      rows = list;
+      checked = [];
+      const p = new URLSearchParams();
+      if (query.trim()) p.set("q", query.trim());
+      if (project) p.set("project", project);
+      if (archived) p.set("archived", "1");
+      history.replaceState(null, "", "/artifacts" + (p.size ? "?" + p : ""));
+    } finally {
+      if (current === turn) searching = false;
+    }
+  }
+  const apply = () => run(search);
+  function clear() {
+    query = project = "";
+    archived = false;
+    void apply();
   }
   onMount(() => {
     void run(load).finally(() => (loading = false));
   });
-  async function change(op: string, v: Row = {}) {
-    await run(async () => {
-      await api(op, v);
-      modal = "";
-      await load();
-      toast("Saved", { tone: "success" });
-    });
+  async function act(op: string, v: Row = {}) {
+    await api(op, v);
+    modal = "";
+    await load();
+    toast("Saved", { tone: "success" });
+  }
+  const change = (op: string, v: Row = {}) => run(() => act(op, v));
+  function confirm(q: Question) {
+    question = q;
+    asking = true;
   }
   function submit() {
     return run(async () => {
@@ -205,19 +248,24 @@
       if (modal === "Upload") await upload(draft, files, (v) => (progress = v));
       if (modal === "Access") await api("set_policy", { id: draft.id, policy });
       if (modal === "Share") {
+        const { title, description, path, latest, version } = draft;
         draft = await api("create_share", {
-          ...draft,
+          title,
+          description,
+          path,
+          latest,
+          version: version.id,
           artifact,
-          version,
           expires: draft.until ? Math.floor(Date.parse(draft.until) / 1000) : null,
         });
         modal = "Public link";
         return;
       }
       if (modal === "Publish version") await api("publish_latest", draft);
+      const uploaded = modal === "Upload";
       modal = "";
       await load();
-      toast("Saved", { tone: "success" });
+      toast(uploaded ? "Uploaded" : "Saved", { tone: "success" });
     });
   }
   function decide(allow: boolean) {
@@ -227,543 +275,633 @@
       else done = true;
     });
   }
-  function getFile(f: Row) {
-    return run(async () => {
-      const t = await api("prepare_download", { artifact, version, path: f.path });
-      const r = await fetch("/transfer/files/0", { headers: { Authorization: "Bearer " + t.ticket } });
-      if (!r.ok) throw Error("Download failed");
-      const blob = await r.blob();
-      {
-        preview = "";
-        if (picture) URL.revokeObjectURL(picture);
-        picture = "";
-        if (/^image\/(png|jpeg|webp|gif)$/.test(f.mime))
-          picture = URL.createObjectURL(blob.slice(0, blob.size, f.mime));
-        else preview = await blob.text();
-        edit("Preview", { path: f.path });
-      }
+  const startUpload = () =>
+    edit("Upload", {
+      project: info.project || project || projects.find((p) => !p.archived)?.id || projects[0]?.id,
+      name: artifact.split("/")[1] || "",
+      title: info.meta?.title || "",
+      description: info.meta?.description || "",
+      tags: [...(info.meta?.tags || [])],
+      storage: "files",
     });
-  }
+  const signOut = () =>
+    run(async () => {
+      await api("logout");
+      location.href = "/auth/login";
+    });
 </script>
 
-{#snippet icon0()}<LayoutDashboard size={17} />{/snippet}
-{#snippet icon1()}<Folder size={17} />{/snippet}
-{#snippet icon2()}<Files size={17} />{/snippet}
-{#snippet icon3()}<ArrowLeftRight size={17} />{/snippet}
-{#snippet icon4()}<ShieldCheck size={17} />{/snippet}
-{#snippet icon5()}<Link2 size={17} />{/snippet}
-{#snippet icon6()}<Plug size={17} />{/snippet}
-{#snippet icon7()}<History size={17} />{/snippet}
-{#snippet icon8()}<Database size={17} />{/snippet}
-{#snippet brand()}<Inline><Archive size={20} /><strong>cfbartifacts</strong></Inline>{/snippet}
-{#snippet foot()}<Stack
-    ><ThemeToggle /><Button
-      variant="secondary"
-      onclick={() =>
-        run(async () => {
-          await api("logout");
-          location.href = "/auth/login";
-        })}>Sign out</Button
-    ></Stack
+<svelte:head><title>{title === "cfbartifacts" ? title : title + " · cfbartifacts"}</title></svelte:head>
+<svelte:window
+  onbeforeunload={(e) => {
+    if (busy && modal === "Upload") e.preventDefault();
+  }}
+/>
+
+{#snippet overviewIcon()}<LayoutDashboard size={17} />{/snippet}
+{#snippet projectsIcon()}<Folder size={17} />{/snippet}
+{#snippet artifactsIcon()}<Files size={17} />{/snippet}
+{#snippet transfersIcon()}<ArrowLeftRight size={17} />{/snippet}
+{#snippet approvalsIcon()}<ShieldCheck size={17} />{/snippet}
+{#snippet sharesIcon()}<Link2 size={17} />{/snippet}
+{#snippet connectionsIcon()}<Plug size={17} />{/snippet}
+{#snippet activityIcon()}<History size={17} />{/snippet}
+{#snippet storageIcon()}<Database size={17} />{/snippet}
+{#snippet brand()}<span class="brand"><Archive size={20} aria-hidden="true" />cfbartifacts</span>{/snippet}
+{#snippet actions()}<ThemeToggle />{/snippet}
+{#snippet foot()}<Button variant="ghost" size="sm" onclick={signOut}
+    >{#snippet leading()}<LogOut size={16} />{/snippet}Sign out</Button
   >{/snippet}
+
 <ThemeProvider
-  ><ToastProvider
-    ><AppShell width="wide"
-      ><SkipLink />
-      <div class={{ layout: !share }}>
-        {#if !share}
-          <Sidebar
-            header={brand}
-            footer={foot}
-            groups={[
-              {
-                id: "archive",
-                links: pages.map((label, i) => ({
-                  label,
-                  href: "/" + label.toLowerCase(),
-                  current: page === label.toLowerCase(),
-                  badge: label === "Approvals" && pending.length ? pending.length : undefined,
-                  icon: [icon0, icon1, icon2, icon3, icon4, icon5, icon6, icon7, icon8][i],
-                })),
-              },
-            ]}
-          />
-        {/if}
-        <main id="main-content" tabindex="-1">
-          <Container
-            ><Section
-              ><Stack>
-                <div class="top">
-                  <Heading level={1} size="2xl">{title}</Heading>
-                  {#if share}<ThemeToggle />
-                  {:else if page === "projects"}<Button onclick={() => edit("New project")}
-                      >New project</Button
-                    >
-                  {:else if ["artifacts", "overview"].includes(page)}
-                    <Button
-                      disabled={!projects.length}
-                      onclick={() =>
-                        edit("Upload", {
-                          project: info.project || project || projects[0]?.id,
-                          name: artifact.split("/")[1] || "",
-                          title: info.meta?.title || "",
-                          storage: "files",
-                        })}>Upload</Button
-                    >
-                  {/if}
+  ><ToastProvider>
+    <AppShell width="wide">
+      <SkipLink />
+      <Navbar brand="cfbartifacts" brandContent={brand} collapseAt="never" brandHref={share ? location.pathname : "/overview"} {actions} />
+      {#if !share}
+        {const icons = {
+          overview: overviewIcon,
+          projects: projectsIcon,
+          artifacts: artifactsIcon,
+          transfers: transfersIcon,
+          approvals: approvalsIcon,
+          shares: sharesIcon,
+          connections: connectionsIcon,
+          activity: activityIcon,
+          storage: storageIcon,
+        }}
+        <Sidebar
+          footer={foot}
+          groups={[
+            { id: "archive", label: "Archive", links: ["overview", "projects", "artifacts", "transfers"] },
+            { id: "access", label: "Access", links: ["approvals", "shares", "connections"] },
+            { id: "system", label: "System", links: ["activity", "storage"] },
+          ].map((g) => ({
+            ...g,
+            links: g.links.map((p) => ({
+              label: label(p),
+              href: "/" + p,
+              current: page === p,
+              badge: p === "approvals" && pending.length ? pending.length : undefined,
+              icon: icons[p as keyof typeof icons],
+            })),
+          }))}
+        />
+      {/if}
+      <main id="main-content" tabindex="-1">
+        <Container
+          ><Section
+            ><Stack gap="lg">
+              <header class="top">
+                <div class="titles">
+                  {#if artifact}<Breadcrumbs
+                      items={[
+                        { label: "Artifacts", href: "/artifacts" },
+                        {
+                          label: artifact.split("/")[0]!,
+                          href: "/artifacts?project=" + encodeURIComponent(artifact.split("/")[0]!),
+                        },
+                        { label: artifact.split("/")[1] || artifact },
+                      ]}
+                    />{/if}
+                  <Heading level={1} size="lg">{title}</Heading>
+                  {#if !share && !artifact && about[page]}<Text tone="muted">{about[page]}</Text>{/if}
                 </div>
-                {#if error && !modal}<Alert tone="danger">{error}</Alert>{/if}
-                {#if loading}<Spinner aria-label="Loading" />
-                {:else if share}
-                  <Text>{info.description}</Text>
-                  {#each info.files || [] as f, i}
-                    <Inline
-                      ><a
-                        href={"/public/" + share + "/" + i + "?version=" + info.version}
-                        download={f.path.split("/").pop()}>{f.path}</a
-                      ><Text tone="muted">{formatBytes(f.size)}</Text></Inline
-                    >
-                    <code>{f.sha256}</code>
-                  {/each}
-                {:else if page === "connect" || page === "device"}
-                  {#if done}<Alert tone="success">Request processed. Return to your terminal.</Alert>
-                  {:else if page === "device" && !consent.kind}
-                    <TextField label="Device code" bind:value={code} placeholder="ABCD-EFGH" />
-                    <Button
-                      onclick={() =>
-                        run(async () => {
-                          consent = await api("consent", { code });
-                        })}>Check code</Button
-                    >
-                  {:else if consent.kind}
-                    <Heading level={2} size="lg">{consent.name}</Heading>
-                    {#if code}<Text>Confirm that your terminal shows <strong>{code}</strong>.</Text>{/if}
-                    {#if consent.redirect}<code>{consent.redirect}</code>{/if}
-                    {#if consent.kind === "cli"}<Alert tone="warning"
-                        >This device will have owner access to all projects, files, download approvals and
-                        public links.</Alert
-                      >
-                    {:else}<Policy {projects} bind:policy />{/if}
-                    <Inline
-                      ><Button
-                        disabled={busy || (consent.kind === "mcp" && !Object.keys(policy).length)}
-                        onclick={() => decide(true)}>Allow</Button
-                      ><Button variant="secondary" onclick={() => decide(false)}>Deny</Button></Inline
-                    >
-                  {/if}
-                {:else if artifact}
-                  <Inline
-                    ><Link href={"/artifacts?project=" + info.project}>{info.project}</Link><code
-                      >{artifact}</code
-                    >
+                {#if page === "projects"}<Button onclick={() => edit("New project")}>New project</Button>
+                {:else if artifact && info.id}
+                  <div class="buttons">
                     <Button variant="secondary" onclick={() => edit("Edit artifact", info.meta)}>Edit</Button>
                     <Button
                       variant="secondary"
+                      disabled={busy}
                       onclick={() => change(info.archived ? "unarchive" : "archive", { artifact })}
                       >{info.archived ? "Restore" : "Archive"}</Button
                     >
-                  </Inline>
-                  <Text>{info.meta?.description || ""}</Text>
-                  <Inline
-                    >{#each info.meta?.tags || [] as tag}<Badge>{tag}</Badge>{/each}</Inline
+                    <Button onclick={startUpload}
+                      >{#snippet leading()}<Upload size={16} />{/snippet}Upload version</Button
+                    >
+                  </div>
+                {:else if !artifact && ["artifacts", "overview"].includes(page)}
+                  <Button disabled={!projects.length} onclick={startUpload}
+                    >{#snippet leading()}<Upload size={16} />{/snippet}Upload</Button
                   >
-                  {#if ver}
-                    <Inline
-                      ><Select
-                        label="Version"
-                        options={versions.map((v) => ({
-                          label: "v" + v.number + " · " + date(v.completed),
-                          value: v.id,
-                        }))}
-                        bind:value={version}
-                      />
-                      <Badge>{ver.storage}</Badge>
-                      <Button
-                        variant="secondary"
-                        disabled={ver.storage === "tar-zst-incremental"}
-                        onclick={() => edit("Share", { title, latest: false, path: "" })}>Share</Button
-                      ></Inline
-                    >
-                    <Table label="Version files"
-                      ><thead
-                        ><tr
-                          ><th scope="col">File</th><th scope="col">Size</th><th scope="col">Actions</th></tr
-                        ></thead
-                      >
-                      <tbody
-                        >{#each ver.files as f}<tr
-                            ><td>{f.path}</td><td>{formatBytes(f.size)}</td><td
-                              ><Inline>
-                                <a
-                                  download={f.path.split("/").pop()}
-                                  href={"/file/" + artifact + "/" + ver.id + "/" + ver.files.indexOf(f)}
-                                  >Download</a
-                                >
-                                {#if f.size <= 5242880 && /^(image|text)\/|json/.test(f.mime)}<Button
-                                    variant="secondary"
-                                    onclick={() => getFile(f)}>Preview</Button
-                                  >{/if}
-                              </Inline></td
-                            ></tr
-                          >{/each}</tbody
-                      ></Table
-                    >
-                    <Heading level={2} size="lg">Contents</Heading>
-                    <Tree
-                      label="Files"
-                      items={tree(ver.entries?.length ? ver.entries : ver.files)}
-                      bind:value={selected}
-                    />
-                    <Heading level={2} size="lg">Version details</Heading>
-                    <DescriptionList
-                      layout="side-by-side"
-                      items={fields({
-                        ...ver.meta,
-                        connector: ver.connector,
-                        submitted: ver.submitted,
-                        completed: ver.completed,
-                        parent: ver.parent,
-                        restore: ver.restore,
-                      })}
-                    />
-                    <details>
-                      <summary>Manifest</summary>
-                      <pre>{pretty(ver)}</pre>
-                    </details>
-                  {/if}
-                {:else if page === "overview" || page === "artifacts" || page === "projects"}
-                  {#if page === "overview"}
-                    <div class="stats">
-                      <Stat label="Projects" value={projects.length} /><Stat
-                        label="Artifacts"
-                        value={rows.length}
-                      />
-                      <Stat label="Versions" value={stats.versions || 0} /><Stat
-                        label="Stored"
-                        value={formatBytes(stats.bytes || 0)}
-                      />
-                      <Stat label="Reused" value={formatBytes(stats.reused || 0)} />
-                    </div>
-                    {#if pending.length}<Alert
-                        ><Link href="/approvals">{pending.length} downloads awaiting approval</Link></Alert
-                      >{/if}
-                    <Heading level={2} size="lg">Recent artifacts</Heading>
-                  {:else if page === "artifacts"}
-                    <Inline
-                      ><SearchField
-                        label="Search"
-                        bind:value={query}
-                        onkeydown={(e) => {
-                          if (e.key === "Enter") void run(load);
-                        }}
-                      />
-                      <Select
-                        label="Sort by"
-                        bind:value={sort}
-                        options={[
-                          { value: "updated", label: "Updated" },
-                          { value: "size", label: "Size" },
-                          { value: "name", label: "Name" },
-                        ]}
-                      />
-                      <Checkbox label="Include archived" bind:checked={archived} /><Button
-                        variant="secondary"
-                        onclick={() => run(load)}>Apply</Button
-                      ></Inline
-                    >
-                    {#if project}<Link href="/artifacts">Clear project filter · {project}</Link>{/if}
-                    {#if checked.length}<Button
-                        variant="secondary"
-                        onclick={() =>
-                          run(async () => {
-                            for (const id of checked) await api("archive", { artifact: id });
-                            checked = [];
-                            await load();
-                          })}>Archive selected ({checked.length})</Button
-                      >{/if}
-                  {/if}
-                  {#if !rows.length}<EmptyState
-                      title={projects.length ? "No matching items" : "Create your first project"}
-                    />{#if !projects.length && page !== "projects"}<Link href="/projects">Open projects</Link
-                      >{/if}
-                  {:else}
-                    <Table label="Catalog" density="dense"
-                      ><thead
-                        ><tr
-                          >{#each ["Name", "Project", "Version", "Size", "Updated"] as h}<th scope="col"
-                              >{h}</th
-                            >{/each}</tr
-                        ></thead
-                      >
-                      <tbody
-                        >{#each sorted.slice(0, page === "overview" ? 12 : sorted.length) as row}
-                          <tr
-                            ><td
-                              ><Inline>
-                                {#if page === "artifacts" && row.kind === "artifact"}<Checkbox
-                                    aria-label={"Select " + row.id}
-                                    checked={checked.includes(row.id)}
-                                    onchange={() =>
-                                      (checked = checked.includes(row.id)
-                                        ? checked.filter((k) => k !== row.id)
-                                        : [...checked, row.id])}
-                                  />{/if}
-                                <Link
-                                  href={row.kind === "project"
-                                    ? "/artifacts?project=" + row.id
-                                    : url(row.artifact || row.id)}>{row.meta?.title || row.id}</Link
-                                >
-                                {#if row.archived}<Badge>Archived</Badge>{/if}
-                              </Inline><Text tone="muted">{row.id}</Text></td
-                            ><td>{row.project}</td>
-                            <td>{row.number || row.latest || "—"}</td><td
-                              >{row.size != null ? formatBytes(row.size) : "—"}</td
-                            ><td
-                              >{date(row.updated || row.completed || row.created)}
-                              {#if row.kind === "project"}<Button
-                                  variant="secondary"
-                                  onclick={() =>
-                                    edit("Edit project", {
-                                      ...row.meta,
-                                      project: row.id,
-                                      archived: !!row.archived,
-                                    })}>Edit</Button
-                                >{/if}</td
-                            ></tr
+                {/if}
+              </header>
+
+              {#if error && !modal}<Alert tone="danger" title="Something went wrong">{error}</Alert>{/if}
+
+              {#if loading}
+                <div class="loading" role="status">
+                  <span class="cf-visually-hidden">Loading</span>
+                  {#each [40, 90, 75, 85, 60] as width}<Skeleton width={width + "%"} height="1.75rem" />{/each}
+                </div>
+              {:else if share}
+                {#if info.description}<Text>{info.description}</Text>{/if}
+                {#if info.files}
+                  <Text tone="muted">{count(info.files.length, "file")} · {formatBytes(total(info.files))}</Text>
+                  <ul class="shared">
+                    {#each info.files as f, i}
+                      <li>
+                        <div>
+                          <a
+                            href={"/public/" + share + "/" + i + "?version=" + encodeURIComponent(info.version)}
+                            download={base(f.path)}><Download size={18} aria-hidden="true" />{f.path}</a
                           >
-                        {/each}</tbody
-                      ></Table
-                    >
-                  {/if}
-                {:else if page === "activity"}
-                  <Timeline
-                    items={rows.map((r) => ({
-                      id: r.id,
-                      title: r.action + " " + r.target,
-                      body: r.actor,
-                      time: date(r.time),
-                    }))}
-                  />
-                {:else if page === "storage"}
-                  <DescriptionList items={fields(info)} /><Button
-                    loading={busy}
-                    onclick={() => change("sync")}>Rebuild index</Button
-                  >
-                {:else}
-                  {#if !rows.length}<EmptyState title="No items" />{/if}
-                  {#each rows as r}
-                    <section class="record">
-                      <Stack>
+                          <Text as="span" tone="muted" size="sm">{formatBytes(f.size)}</Text>
+                        </div>
+                        {#if f.sha256}<div class="hash">
+                            <span>SHA-256 <code>{f.sha256}</code></span>
+                            <CopyButton size="sm" variant="ghost" iconOnly copyLabel="Copy SHA-256" value={f.sha256} />
+                          </div>{/if}
+                      </li>
+                    {/each}
+                  </ul>
+                {/if}
+              {:else if page === "connect" || page === "device"}
+                <div class="consent">
+                  <Card>
+                    <Stack>
+                      {#if done}<Alert tone="success">Request processed. Return to your terminal.</Alert>
+                      {:else if page === "device" && !consent.kind}
+                        <form
+                          onsubmit={(e) => {
+                            e.preventDefault();
+                            void run(async () => {
+                              consent = await api("consent", { code });
+                            });
+                          }}
+                        >
+                          <Stack align="start">
+                            <TextField
+                              label="Device code"
+                              description="Your terminal shows this code."
+                              bind:value={code}
+                              placeholder="ABCD-EFGH"
+                              autocomplete="off"
+                              autocapitalize="characters"
+                            />
+                            <Button type="submit" loading={busy}>Check code</Button>
+                          </Stack>
+                        </form>
+                      {:else if consent.kind}
+                        <Heading level={2} size="md">{consent.name}</Heading>
+                        {#if code}<Text>Confirm that your terminal shows <strong>{code}</strong>.</Text>{/if}
+                        {#if consent.redirect}<Code>{consent.redirect}</Code>{/if}
+                        {#if consent.kind === "cli"}<Alert tone="warning"
+                            >This device will have owner access to all projects, files, download approvals and public
+                            links.</Alert
+                          >
+                        {:else}<Policy {projects} bind:policy />{/if}
                         <Inline
-                          ><strong>{r.artifact || r.name || r.id}</strong>
-                          <Badge
-                            >{r.revoked
-                              ? "Revoked"
-                              : r.status || r.kind || (r.active ? "Active" : "Paused")}</Badge
+                          ><Button
+                            disabled={busy || (consent.kind === "mcp" && !Object.keys(policy).length)}
+                            onclick={() => decide(true)}>Allow</Button
+                          ><Button variant="secondary" disabled={busy} onclick={() => decide(false)}>Deny</Button
                           ></Inline
                         >
-                        <Text tone="muted">{r.id}</Text>
-                        {#if page === "approvals"}
-                          <Text>{r.connector} · {r.reason} · expires {date(r.expires)}</Text>
-                          <Text>Version {r.version}</Text>
-                          {#each r.files as f}<Text>{f.path} · {formatBytes(f.size)}</Text>{/each}
-                          {#if pending.includes(r)}
-                            <Inline
-                              ><Button disabled={busy} onclick={() => change("approve", { id: r.id })}
-                                >Allow once</Button
-                              ><Button variant="secondary" onclick={() => change("deny", { id: r.id })}
-                                >Deny</Button
-                              ></Inline
-                            >
-                          {/if}
-                        {:else if page === "connections"}
-                          <Inline>
-                            {#if r.kind === "mcp" && !r.revoked}<Button
-                                variant="secondary"
-                                onclick={() => edit("Access", r)}>Edit access</Button
-                              >{/if}
-                            {#if !r.revoked && r.id !== me.id}<Button
-                                variant="secondary"
-                                onclick={() => change("revoke_connection", { id: r.id })}>Revoke</Button
-                              >{/if}
-                          </Inline>
-                        {:else if page === "shares"}
-                          <Text
-                            >{r.version} · {r.path || "All files"} · {r.expires
-                              ? date(r.expires)
-                              : "No expiry"}</Text
-                          >
-                          {#if !r.revoked}
-                            <Inline
-                              ><Button
-                                variant="secondary"
-                                onclick={() => change("revoke_share", { id: r.id })}>Revoke</Button
-                              >
-                              {#if !r.active && r.version === "latest"}<Button
-                                  onclick={() =>
-                                    run(async () => {
-                                      const v = await api("get_version", { artifact: r.artifact });
-                                      edit("Publish version", { id: r.id, version: v.id, manifest: v });
-                                    })}>Review version</Button
-                                >{/if}</Inline
-                            >
-                          {/if}
-                        {:else if page === "transfers"}
-                          <Text>{r.direction} · {r.storage}</Text>
-                          {#if r.status === "uploading" && r.files}<Progress
-                              aria-label="Upload progress"
-                              value={(100 *
-                                r.files.reduce(
-                                  (n: number, f: Row) =>
-                                    n +
-                                    (f.done
-                                      ? f.size
-                                      : Math.min(f.size, Object.keys(f.parts || {}).length * f.part_size)),
-                                  0,
-                                )) /
-                                Math.max(
-                                  1,
-                                  r.files.reduce((n: number, f: Row) => n + f.size, 0),
-                                )}
-                            />{/if}
-                          {#if ["pending", "uploading"].includes(r.status)}
-                            <Inline
-                              >{#if r.actor === me.id && r.storage.startsWith("files")}<Button
-                                  variant="secondary"
-                                  onclick={() => edit("Upload", { resume: r.id })}>Resume</Button
-                                >{/if}
-                              <Button variant="secondary" onclick={() => change("abort_upload", { id: r.id })}
-                                >Cancel</Button
-                              ></Inline
-                            >
-                          {/if}
-                        {/if}
-                        <details>
-                          <summary>Details</summary>
-                          <pre>{pretty(r)}</pre>
-                        </details>
-                      </Stack>
-                    </section>
-                  {/each}
+                      {/if}
+                    </Stack>
+                  </Card>
+                </div>
+              {:else if !(page in about)}
+                <EmptyState title="Nothing here" description="This address does not belong to a page of the archive."
+                  >{#snippet action()}<Button href="/overview">Open overview</Button>{/snippet}</EmptyState
+                >
+              {:else if artifact}
+                {#if info.id}
+                  {#if info.archived || info.meta?.description || info.meta?.tags?.length}<div class="about">
+                      {#if info.archived}<div><Badge>Archived</Badge></div>{/if}
+                      {#if info.meta?.description}<Text>{info.meta.description}</Text>{/if}
+                      {#if info.meta?.tags?.length}<Inline
+                          >{#each info.meta.tags as tag}<Tag>{tag}</Tag>{/each}</Inline
+                        >{/if}
+                    </div>{/if}
+                  {#key versions}<ArtifactPage
+                      {info}
+                      {versions}
+                      onshare={(version) =>
+                        edit("Share", { title, latest: false, path: "", version, files: version.files })}
+                    />{/key}
                 {/if}
-              </Stack></Section
-            ></Container
-          >
-        </main>
-      </div>
+              {:else if page === "overview"}
+                {#if pending.length}<Alert tone="warning"
+                    ><Link href="/approvals">{count(pending.length, "download")} awaiting approval</Link></Alert
+                  >{/if}
+                <div class="stats">
+                  <Stat label="Projects" value={projects.length} />
+                  <Stat label="Artifacts" value={rows.length} />
+                  <Stat label="Versions" value={stats.versions || 0} />
+                  <Stat label="Stored" value={formatBytes(stats.bytes || 0)} />
+                  <Stat label="Reused" value={formatBytes(stats.reused || 0)} />
+                </div>
+                <div class="top">
+                  <Heading level={2} size="md">Recent artifacts</Heading>
+                  <Link href="/artifacts">All artifacts</Link>
+                </div>
+                {#if rows.length}<Catalog {rows} limit={10} {sort} />
+                {:else}{@render empty()}{/if}
+              {:else if page === "artifacts"}
+                <div class="tools">
+                  <div class="search">
+                    <SearchField
+                      label="Search"
+                      placeholder="Title, file name or tag"
+                      bind:value={query}
+                      onSearch={apply}
+                      onValueChange={(v) => {
+                        if (!v) void apply();
+                      }}
+                    />
+                  </div>
+                  <Select
+                    label="Project"
+                    options={[
+                      { value: "", label: "All projects" },
+                      ...projects.map((p) => ({ value: p.id, label: p.meta?.title || p.id })),
+                    ]}
+                    bind:value={() => project, (v) => (project = v || "")}
+                    onchange={apply}
+                  />
+                  <div class="sort">
+                    <Select
+                      label="Sort by"
+                      options={[
+                        { value: "updated", label: "Updated" },
+                        { value: "size", label: "Size" },
+                        { value: "name", label: "Name" },
+                      ]}
+                      bind:value={
+                        () => sort?.column || "updated",
+                        (v) =>
+                          (sort = { column: v || "updated", direction: v === "name" ? "ascending" : "descending" })
+                      }
+                    />
+                  </div>
+                  <Button variant="secondary" loading={searching} onclick={apply}>Search</Button>
+                  <div class="include">
+                    <Checkbox label="Include archived" bind:checked={archived} onchange={apply} />
+                  </div>
+                </div>
+                <div class="result">
+                  <Text as="span" tone="muted" size="sm" role="status"
+                    >{checked.length ? checked.length + " selected" : count(rows.length, "result")}</Text
+                  >
+                  {#if checked.length}
+                    <Button variant="ghost" size="sm" onclick={() => (checked = [])}>Clear selection</Button>
+                    <Button
+                      variant="secondary"
+                      size="sm"
+                      loading={busy}
+                      onclick={() =>
+                        run(async () => {
+                          const ids = [...checked];
+                          try {
+                            for (const id of ids) await api("archive", { artifact: id });
+                            toast(count(ids.length, "artifact") + " archived", { tone: "success" });
+                          } finally {
+                            await search();
+                          }
+                        })}>Archive selected</Button
+                    >
+                  {:else if filtered}<Button variant="ghost" size="sm" onclick={clear}>Clear filters</Button>{/if}
+                </div>
+                {#if rows.length}<div aria-busy={searching} class={{ stale: searching }}>
+                    <Catalog {rows} selectable bind:checked bind:sort />
+                  </div>
+                {:else if filtered}<EmptyState
+                    title="No matching artifacts"
+                    description="Change the search or the filters."
+                  />
+                {:else}{@render empty()}{/if}
+              {:else if page === "projects"}
+                {#if rows.length}<Catalog
+                    {rows}
+                    bind:sort
+                    onedit={(row) =>
+                      edit("Edit project", { ...row.meta, project: row.id, archived: !!row.archived })}
+                  />
+                {:else}{@render empty()}{/if}
+              {:else if page === "activity"}
+                <div class="tools">
+                  <div class="search">
+                    <SearchField
+                      label="Filter events"
+                      placeholder="Action, artifact or connection"
+                      bind:value={filter}
+                      onValueChange={() => (limit = 100)}
+                    />
+                  </div>
+                </div>
+                {#if events.length}
+                  <Table label="Activity" minWidth="0" headerTone="muted" striped={false}>
+                    <thead
+                      ><tr
+                        ><th scope="col">Event</th><th scope="col" class="wide">Connection</th><th scope="col">Time</th
+                        ></tr
+                      ></thead
+                    >
+                    <tbody>
+                      {#each events.slice(0, limit) as r, i (r.id || i)}
+                        {const failed = $derived(r.action.startsWith("failed "))}
+                        <tr>
+                          <td class="event"
+                            ><strong>{r.action.replace(/^failed /, "").replaceAll("_", " ")}</strong>
+                            {#if failed}<Badge size="sm" tone="danger">Failed</Badge>{/if}
+                            {#if /^[^/]+\/[^/]+$/.test(r.target || "")}<Link href={artifactUrl(r.target)}>{r.target}</Link
+                              >{:else if r.target}<Text as="span" tone="muted">{r.target}</Text>{/if}</td
+                          >
+                          <td class="wide event">{names[r.actor] || r.actor}</td>
+                          <td title={date(r.time)}><RelativeTime value={r.time} timeZone={zone} /></td>
+                        </tr>
+                      {/each}
+                    </tbody>
+                  </Table>
+                  {#if events.length > limit}<div>
+                      <Button variant="secondary" onclick={() => (limit += 100)}>Show more</Button>
+                    </div>{/if}
+                {:else}<EmptyState title={filter ? "No matching events" : "No events"} />{/if}
+              {:else if page === "storage"}
+                <div class="stats">
+                  <Stat label="Stored" value={formatBytes(info.bytes || 0)} />
+                  <Stat label="Reused" value={formatBytes(info.reused || 0)} description="Not stored a second time" />
+                  <Stat label="Versions" value={info.versions || 0} />
+                  <Stat label="Records" value={info.records || 0} />
+                </div>
+                <DescriptionList
+                  layout="side-by-side"
+                  divided
+                  items={[
+                    { term: "Bucket", description: info.bucket || "—" },
+                    { term: "Prefix", description: info.prefix || "—" },
+                    { term: "Region", description: info.region || "—" },
+                  ]}
+                />
+                <Stack align="start" gap="sm">
+                  <Heading level={2} size="md">Index</Heading>
+                  <Text tone="muted"
+                    >The local index is a copy of the metadata in the bucket. Rebuild it if something is missing.</Text
+                  >
+                  <Button variant="secondary" loading={busy} onclick={() => change("sync")}>Rebuild index</Button>
+                </Stack>
+              {:else}
+                <Records {page} {rows} {me} {busy} {change} {confirm} {edit} {run} />
+              {/if}
+            </Stack></Section
+          ></Container
+        >
+      </main>
+
       <Dialog
         title={modal || "Details"}
+        fullScreenOnMobile={["Access", "Publish version", "Upload"].includes(modal)}
         open={!!modal}
         onOpenChange={(v) => {
-          if (!v) modal = "";
+          // An upload stops if the dialog goes away with its files.
+          if (!v && !(busy && modal === "Upload")) modal = "";
         }}
       >
-        <Stack>
-          {#if error}<Alert tone="danger">{error}</Alert>{/if}
-          {#if modal === "Access"}<Policy {projects} bind:policy />
-          {:else if modal === "Public link"}<Text>Save this link now. Only its hash is stored.</Text><code
-              >{draft.url}</code
-            ><CopyButton value={draft.url} />
-          {:else if modal === "Publish version"}<Alert tone="warning"
-              >Make this version available to anyone with the link?</Alert
-            >
-            <pre>{pretty(draft.manifest)}</pre>
-          {:else if modal === "Preview"}<strong>{draft.path}</strong>{#if picture}<img
-                src={picture}
-                alt={draft.path}
-              />{:else}<pre>{preview}</pre>{/if}
-          {:else if modal}
-            {#if !draft.resume}
-              {#if modal === "New project"}<TextField label="Project slug" bind:value={draft.project} />{/if}
-              {#if modal === "Upload"}
-                <Select
-                  label="Project"
-                  options={projects.map((p) => ({ label: p.id, value: p.id }))}
-                  bind:value={draft.project}
-                />
-                <TextField
-                  label="Artifact slug"
-                  bind:value={draft.name}
-                  description="Use an existing slug to create a new version."
-                />
-                <Select
-                  label="Storage"
-                  options={[
-                    { value: "files", label: "Files" },
-                    { value: "files-dedup", label: "Reuse unchanged files" },
-                  ]}
-                  bind:value={draft.storage}
-                />
-              {/if}
-              <TextField label="Title" bind:value={draft.title} />
-              <Textarea label="Description" bind:value={draft.description} />
-              {#if modal === "Edit project"}<Checkbox label="Archived" bind:checked={draft.archived} />{/if}
-              {#if modal === "Share"}
-                <Alert tone="warning">Anyone with the link will be able to download this selection.</Alert>
-                <Select
-                  label="Selection"
-                  bind:value={draft.path}
-                  options={[
-                    { label: "All files", value: "" },
-                    ...(ver?.files || []).map((f: Row) => ({ label: f.path, value: f.path })),
-                  ]}
-                />
-                <Checkbox label="Follow the latest version" bind:checked={draft.latest} />
-                <TextField label="Expires (optional)" type="datetime-local" bind:value={draft.until} />
-              {:else}<TagsInput label="Tags" bind:value={draft.tags} />{/if}
+        <form
+          id="dialog-form"
+          onsubmit={(e) => {
+            e.preventDefault();
+            if (!busy) void submit();
+          }}
+        >
+          <Stack>
+            {#if error && modal}<Alert tone="danger">{error}</Alert>{/if}
+            {#if modal === "Access"}<Policy {projects} bind:policy />
+            {:else if modal === "Public link"}<Text>Save this link now. Only its hash is stored.</Text><code
+                class="link">{draft.url}</code
+              ><div><CopyButton value={draft.url} copyLabel="Copy link" /></div>
+            {:else if modal === "Publish version"}<Alert tone="warning"
+                >Make this version available to anyone with the link?</Alert
+              >
+              <CodeBlock code={pretty(draft.manifest)} language="json" />
+            {:else if modal}
+              {#if !draft.resume}
+                {#if modal === "New project"}<TextField
+                    label="Project slug"
+                    description="A short name for addresses and the CLI. It cannot change."
+                    bind:value={draft.project}
+                  />{/if}
+                {#if modal === "Upload"}
+                  <Select
+                    label="Project"
+                    options={projects.map((p) => ({ label: p.id, value: p.id }))}
+                    bind:value={draft.project}
+                  />
+                  <TextField
+                    label="Artifact slug"
+                    bind:value={draft.name}
+                    description="Use an existing slug to create a new version."
+                  />
+                  <Select
+                    label="Storage"
+                    options={[
+                      { value: "files", label: "Files" },
+                      { value: "files-dedup", label: "Reuse unchanged files" },
+                    ]}
+                    bind:value={draft.storage}
+                  />
+                {/if}
+                <TextField label="Title" bind:value={draft.title} />
+                <Textarea label="Description" bind:value={draft.description} />
+                {#if modal === "Edit project"}<Checkbox label="Archived" bind:checked={draft.archived} />{/if}
+                {#if modal === "Share"}
+                  <Alert tone="warning">Anyone with the link will be able to download this selection.</Alert>
+                  <Select
+                    label="Selection"
+                    bind:value={draft.path}
+                    options={[
+                      { label: "All files", value: "" },
+                      ...(draft.files || []).map((f: Row) => ({ label: f.path, value: f.path })),
+                    ]}
+                  />
+                  <Checkbox label="Follow the latest version" bind:checked={draft.latest} />
+                  <TextField label="Expires (optional)" type="datetime-local" bind:value={draft.until} />
+                {:else}<TagsInput label="Tags" bind:value={draft.tags} />{/if}
+              {:else}<Text>Select the same files again to continue the upload.</Text>{/if}
+              {#if modal === "Upload"}<FileUpload label="Files" multiple disabled={busy} bind:files />{#if busy}<Progress
+                    label={progress ? "Uploading" : "Checking files"}
+                    value={progress || undefined}
+                  />{/if}{/if}
             {/if}
-            {#if modal === "Upload"}<FileUpload label="Files" multiple bind:files />{#if busy}<Progress
-                  aria-label="Uploading"
-                  value={progress}
-                />{/if}{/if}
+          </Stack>
+        </form>
+        {#snippet footer()}
+          {#if modal === "Public link"}<Button onclick={() => (modal = "")}>Done</Button>
+          {:else}
+            <Button variant="secondary" disabled={busy} onclick={() => (modal = "")}>Cancel</Button>
+            <Button
+              type="submit"
+              form="dialog-form"
+              loading={busy}
+              disabled={modal === "Upload" && !files.length}
+              >{modal === "Share"
+                ? "Create public link"
+                : modal === "Upload"
+                  ? "Upload"
+                  : modal === "Publish version"
+                    ? "Publish"
+                    : modal === "New project"
+                      ? "Create project"
+                      : "Save"}</Button
+            >
           {/if}
-          {#if modal && !["Public link", "Preview"].includes(modal)}<Button loading={busy} onclick={submit}
-              >{modal === "Share" ? "Create public link" : modal === "Upload" ? "Upload" : "Save"}</Button
-            >{/if}
-        </Stack>
+        {/snippet}
       </Dialog>
+      <ConfirmDialog
+        bind:open={asking}
+        title={question.title}
+        description={question.description}
+        confirmLabel={question.label}
+        cancelLabel="Keep"
+        tone="danger"
+        onConfirm={() => act(question.op, question.value)}
+        formatError={(e) => (e as Error).message}
+      />
     </AppShell></ToastProvider
   ></ThemeProvider
 >
 
+{#snippet empty()}
+  {#if projects.length}<EmptyState
+      title="No artifacts yet"
+      description="Upload files here, or connect the CLI or an agent."
+      >{#snippet action()}<Button variant="secondary" onclick={startUpload}>Upload files</Button>{/snippet}</EmptyState
+    >
+  {:else}<EmptyState title="Create your first project" description="Each artifact belongs to a project."
+      >{#snippet action()}<Button variant="secondary" onclick={() => edit("New project")}>Create project</Button
+        >{/snippet}</EmptyState
+    >{/if}
+{/snippet}
+
 <style>
-  .layout {
-    display: grid;
-    grid-template-columns: 16rem minmax(0, 1fr);
-    flex: 1;
-  }
   main {
-    min-width: 0;
+    min-inline-size: 0;
     overflow-wrap: anywhere;
+  }
+  .brand {
+    display: inline-flex;
+    align-items: center;
+    gap: var(--cf-space-2);
   }
   .top {
     display: flex;
+    flex-wrap: wrap;
     align-items: center;
     justify-content: space-between;
+    gap: var(--cf-space-3) var(--cf-space-4);
+  }
+  .titles {
+    display: grid;
+    gap: var(--cf-space-1);
+    min-inline-size: 0;
+    flex: 1 1 16rem;
+  }
+  .buttons,
+  .result {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: var(--cf-space-2);
+  }
+  .result {
+    min-block-size: 2.25rem;
+  }
+  .about {
+    display: grid;
     gap: var(--cf-space-3);
+    max-inline-size: 48rem;
   }
   .stats {
     display: grid;
     grid-template-columns: repeat(auto-fit, minmax(8rem, 1fr));
     gap: var(--cf-space-4);
   }
-  .record {
-    border-top: 1px solid var(--cf-color-border);
-    padding-block: var(--cf-space-4);
+  .tools {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: end;
+    gap: var(--cf-space-3);
   }
-  pre {
-    white-space: pre-wrap;
+  .search {
+    flex: 1 1 18rem;
+  }
+  .sort {
+    display: none;
+  }
+  .include {
+    display: flex;
+    align-items: center;
+    min-block-size: 2.5rem;
+  }
+  .stale {
+    opacity: 0.6;
+  }
+  .loading {
+    display: grid;
+    gap: var(--cf-space-4);
+  }
+  .consent {
+    max-inline-size: 42rem;
+  }
+  .event {
     overflow-wrap: anywhere;
-    max-height: 50vh;
-    overflow: auto;
   }
-  img {
-    max-width: 100%;
+  .link {
+    overflow-wrap: anywhere;
   }
-  @media (max-width: 47.99rem) {
-    .layout {
+  .shared {
+    display: grid;
+    margin: 0;
+    padding: 0;
+    list-style: none;
+    border: 1px solid var(--cf-color-border);
+    border-radius: var(--cf-radius-lg);
+  }
+  .shared li {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    gap: var(--cf-space-1);
+    padding: var(--cf-space-3) var(--cf-space-4);
+  }
+  .shared li + li {
+    border-block-start: 1px solid var(--cf-color-border);
+  }
+  .shared li > div:first-child {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: space-between;
+    gap: var(--cf-space-1) var(--cf-space-4);
+  }
+  .shared a {
+    display: inline-flex;
+    align-items: center;
+    gap: var(--cf-space-2);
+    color: var(--cf-color-accent);
+    font-weight: var(--cf-font-weight-medium);
+  }
+  .shared a :global(svg) {
+    flex: none;
+  }
+  .hash code {
+    font-family: var(--cf-font-mono);
+  }
+  .hash {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: var(--cf-space-2);
+    color: var(--cf-color-text-muted);
+    font-size: var(--cf-font-size-xs);
+  }
+  @media (width < 48rem) {
+    .sort {
       display: block;
-      padding: var(--cf-space-3);
+    }
+    .wide {
+      display: none;
     }
   }
 </style>

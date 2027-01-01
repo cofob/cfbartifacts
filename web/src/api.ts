@@ -1,15 +1,21 @@
 import { sha256 } from "@noble/hashes/sha2.js";
 import { bytesToHex } from "@noble/hashes/utils.js";
 export type Row = Record<string, any>;
-export async function request(url: string, options?: RequestInit) {
+/** Fetches a response and turns a failure into an Error with the message of the server. */
+export async function raw(url: string, options?: RequestInit) {
   const r = await fetch(url, options);
   if (r.status === 401) {
     location.href = "/auth/login?return_to=" + encodeURIComponent(location.pathname + location.search);
     throw Error("Sign in required");
   }
-  const body = await r.json();
-  if (!r.ok) throw Error(body.error || r.statusText);
-  return body;
+  if (!r.ok) {
+    const body = await r.json().catch(() => null);
+    throw Error(body?.error || r.statusText || "Request failed (" + r.status + ")");
+  }
+  return r;
+}
+export async function request(url: string, options?: RequestInit) {
+  return (await raw(url, options)).json();
 }
 export function api(op: string, value: Row = {}, ticket = "") {
   return request((ticket ? "/transfer/" : "/api/") + op, {
@@ -64,27 +70,4 @@ export async function upload(data: Row, files: File[], progress: (v: number) => 
     }
   }
   return api("finish", {}, t.ticket);
-}
-export function tree(files: Row[]) {
-  type Node = { id: string; label: string; children?: Node[] };
-  const items: Node[] = [];
-  for (const file of files) {
-    let nodes = items,
-      prefix = "";
-    const parts = file.path.split("/");
-    for (const [i, label] of parts.entries()) {
-      prefix += label;
-      let item = nodes.find((x) => x.id === prefix);
-      if (!item) {
-        item = { id: prefix, label };
-        nodes.push(item);
-      }
-      if (i < parts.length - 1) {
-        item.children ??= [];
-        nodes = item.children;
-        prefix += "/";
-      }
-    }
-  }
-  return items;
 }

@@ -10,8 +10,7 @@ pub fn routes() -> Router<App> {
 }
 const STORAGE_GUIDE: &str = "Use files (default) for individual downloads, per-file approvals or cfbartifacts encrypt. \
     For a directory of many small files restored together, prefer tar-zst. It packs and compresses locally with GNU tar \
-    and Zstandard, avoiding a separate S3 upload per file. Allow local space for the archive. Download the whole archive \
-    to extract one entry. Use files-dedup to reuse unchanged files from earlier versions of this artifact. \
+    and Zstandard, avoiding a separate S3 upload per file. Allow local space for the archive. Use unpack to extract selected entries with an authorized archive ticket. Use files-dedup to reuse unchanged files from earlier versions of this artifact. \
     Use tar-zst-incremental only after a full tar-zst backup. Restore the base and all subsequent layers in order.";
 
 // Required fields are prefixed with *. Rights here restrict discovery. The API checks every operation on its target project.
@@ -51,7 +50,7 @@ const TOOLS: &[(&str, &str, &str, &str)] = &[
         "prepare_download",
         "download",
         "*artifact version path reason direct",
-        "Get a transfer ticket or an approval request. Omit path for the full selection.",
+        "Get a transfer ticket or an approval request. For tar snapshots omit path to authorize the entire chain. For a .tar.zst in files, request its exact path. To extract members run cfbartifacts unpack --server SERVER --ticket-stdin [--archive FILE.tar.zst] --path MEMBER -o OUT. Repeat --path for a ZIP. Omit --path and -o to list. Approval covers the archive, including previous layers.",
     ),
     (
         "request_download",

@@ -22,6 +22,47 @@ const assert = require("node:assert");
     page.setDefaultTimeout(4500);
     await page.goto(base + "/auth/login?return_to=/overview");
     await page.getByText("Stored", { exact: true }).first().waitFor();
+    const artifacts = await (await page.request.post(base + "/api/list_artifacts", { data: {} })).json();
+    const snap = artifacts.find((a) => a.id.endsWith("/snap")).id;
+    const open = (id) => page.goto(base + "/artifacts?artifact=" + encodeURIComponent(id));
+    const files = page.getByRole("region", { name: "Archive contents" });
+    const button = (name) => page.getByRole("button", { name, exact: true });
+    const linkTo = (name) => page.getByRole("link", { name, exact: true });
+    const widthCheck = async () => {
+      assert(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth + 1));
+    };
+    for (const width of [1250, 390]) {
+      await page.setViewportSize({ width, height: 800 });
+      await open(snap);
+      await files.getByLabel("Select four", { exact: true }).check();
+      await linkTo("after").click();
+      await button("base").click();
+      await page.getByRole("dialog").getByText("unchanged", { exact: true }).waitFor();
+      await widthCheck();
+      await page.screenshot({ path: "/tmp/preview-" + width + ".png", animations: "disabled" });
+      await page.keyboard.press("Escape");
+      await files.getByLabel("Select base", { exact: true }).check();
+      await widthCheck();
+      const event = page.waitForEvent("download");
+      await button("Download selected").click();
+      const download = await event;
+      assert(download.suggestedFilename().endsWith(".zip"));
+      assert.strictEqual(await download.failure(), null);
+      await page.goBack();
+      await linkTo("after").waitFor();
+      await page.screenshot({ path: "/tmp/snapshot-" + width + ".png" });
+      await files.getByLabel("Filter files").fill("three");
+      await files.locator("button.open", { hasText: "three" }).waitFor();
+      assert.strictEqual(await files.locator("button.open").count(), 1);
+      await widthCheck();
+      await open(snap + "-standalone");
+      await linkTo("full.tar.zst").click();
+      await files.getByRole("button", { name: "one", exact: true }).click();
+      await page.getByRole("dialog").getByLabel("File content").getByText("one", { exact: true }).waitFor();
+      await page.keyboard.press("Escape");
+      await widthCheck();
+    }
+    console.log("Snapshot, folder navigation, preview and batch download OK");
     for (const width of [1250, 390]) {
       await page.setViewportSize({ width, height: 800 });
       for (const name of [
@@ -73,7 +114,7 @@ const assert = require("node:assert");
       });
     await modal.getByRole("button", { name: "Upload", exact: true }).click();
     await page.getByRole("link", { name: "Web upload" }).first().click();
-    await page.getByRole("button", { name: "Preview" }).first().click();
+    await button("check.txt").click();
     await modal.getByText("web content").waitFor();
     await page.keyboard.press("Escape");
     await page

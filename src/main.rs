@@ -1,4 +1,5 @@
 mod api;
+mod archive;
 mod auth;
 mod commands;
 mod mcp;
@@ -94,6 +95,7 @@ async fn serve(cfg: Config) -> Result<()> {
     let app = App { cfg: Arc::new(cfg), db: Arc::new(Mutex::new(db)), flows: Default::default() };
     let routes = Router::new()
         .merge(auth::routes())
+        .merge(archive::routes())
         .merge(mcp::routes())
         .merge(transfer::routes())
         .route("/health", get(|| async { "ok" }))

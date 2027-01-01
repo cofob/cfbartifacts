@@ -19,7 +19,7 @@ fn check_time(t: &Value) -> Result<()> {
     ensure!(t["status"] != "cancelled", "Cancelled transfer");
     Ok(())
 }
-fn ticket(db: &Store, h: &HeaderMap) -> Result<(Value, Actor)> {
+pub(crate) fn ticket(db: &Store, h: &HeaderMap) -> Result<(Value, Actor)> {
     let token = auth::bearer(h).context("Unauthorized")?;
     let (id, secret) = token.split_once('.').context("Unauthorized")?;
     ensure!(slug(id), "Unauthorized");

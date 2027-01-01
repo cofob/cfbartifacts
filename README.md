@@ -16,6 +16,8 @@ cfbartifacts download demo/release@v1 -o restored
 
 Upload to the same name to create a new version. Use `login <url> --device` over SSH and `resume <transfer-id>` after an interrupted transfer.
 
+For many small files, use `upload ./build --to demo/release --storage tar-zst`. [Browse the snapshot](GUIDE.md#browse-an-archive) in the web console or run `cfbartifacts unpack demo/release` to list its contents.
+
 ## Encrypt before uploading
 
 Install GnuPG 2 and set `FINGERPRINT` to the recipient’s independently verified full primary fingerprint. Use a public key file or an HTTPS URL.

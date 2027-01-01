@@ -295,7 +295,11 @@ def suite():
         cli("download", ref, "-o", str(path / "restored"))
         assert (path / "restored/sub/two").read_text() == "two"
         ref = p + "/snap"
+        (src / "before").mkdir()
+        (src / "before/base").write_text("unchanged")
+        (src / "large.txt").write_bytes(b"x" * (1024 * 1024 + 7))
         cli("upload", str(src), "--to", ref, "--direct", "--storage", "tar-zst")
+        (src / "before").rename(src / "after")
         (src / "one").unlink()
         (src / "sub/two").rename(src / "sub/three")
         (src / "four").write_text("four")
@@ -303,6 +307,39 @@ def suite():
         cli("restore", ref, "--direct", "-o", str(path / "recover"))
         subprocess.run(["diff", "-qr", src, path / "recover"], check=True)
         print("Plain, deduplicated and incremental storage with deletes and renames OK")
+        archive_browser(ref, path, inbox)
+
+
+def archive_browser(ref, path, inbox):
+    from zipfile import ZipFile
+
+    q = {"artifact": ref, "version": "v2"}
+    assert {e["path"] for e in cli("unpack", ref)} == {"empty", "large.txt", "four", "after/base", "sub/three"}
+    assert cli("unpack", ref + "@v1", "--path", "one", "--preview")["text"] == "one"
+    preview = cli("unpack", ref, "--path", "large.txt", "--preview")
+    assert preview["truncated"] and len(preview["text"]) == 1024 * 1024
+    http("/archive/download", dict(q, paths=["one"]), status=404)
+    http("/archive/download", dict(q, paths=["../four"]), status=400)
+    http("/archive/download", dict(q, paths=["four", "four"]), status=400)
+    http("/archive/list", q, token=inbox, status=401)
+    limited = api("prepare_download", **q, path="snapshot.snar")
+    http("/archive/download", {"paths": ["four"]}, token=limited["ticket"], status=403)
+    ticket = api("prepare_download", **q)
+    subprocess.run(
+        [bin, "unpack", "--ticket-stdin", "--server", base, "--path", "after/base",
+         "--path", "four", "--path", "sub/three", "-o", str(path / "out.zip")],
+        input=ticket["ticket"], text=True, check=True, stdout=subprocess.DEVNULL,
+    )
+    with ZipFile(path / "out.zip") as z:
+        assert {k: z.read(k) for k in z.namelist()} == {"after/base": b"unchanged", "four": b"four", "sub/three": b"two"}
+    cli("download", ref + "@v1", "-o", str(path / "raw"))
+    standalone = ref + "-standalone"
+    cli("upload", str(path / "raw/full.tar.zst"), "--to", standalone)
+    args = ["unpack", standalone, "--archive", "full.tar.zst"]
+    assert any(e["path"] == "sub/two" for e in cli(*args))
+    cli(*args, "--path", "sub/two", "-o", str(path / "single"))
+    assert (path / "single").read_bytes() == b"two"
+    print("Archive listing, bounded preview, pinned tickets, selective download and ZIP OK")
 
 
 def multipart():

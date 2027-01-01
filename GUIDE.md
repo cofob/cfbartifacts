@@ -116,7 +116,7 @@ Repeat the command to resume a ticket upload. The CLI reuses the saved ciphertex
 
 ### Transfers and backups
 
-Choose storage before calling `prepare_upload`. Keep `files` for individual downloads, per-file approvals or `cfbartifacts encrypt`. Choose `files-dedup` to reuse unchanged files from previous versions. For a directory with many small files that you restore together, prefer `tar-zst`. Packing saves S3 requests even when compression saves few bytes. You can list the entries, but extracting one requires the whole archive. Start with a full snapshot before using `tar-zst-incremental`.
+Choose storage before calling `prepare_upload`. Keep `files` for frequent individual downloads, per-file approvals or `cfbartifacts encrypt`. Choose `files-dedup` to reuse unchanged files from previous versions. For a directory with many small files that you restore together, prefer `tar-zst`. Packing saves S3 requests even when compression saves few bytes. Start with a full snapshot before using `tar-zst-incremental`.
 
 ```sh
 cfbartifacts upload ./tree --to music/source --storage tar-zst
@@ -128,6 +128,22 @@ cfbartifacts cancel <upload-id>
 ```
 
 GNU tar is required on the CLI machine for full and incremental tar snapshots. Install GNU tar on Linux, `brew install gnu-tar` on macOS, or use MSYS2 tar or WSL on Windows. Zstandard is built in. Keep the local work directory outside the source. It needs space for the compressed archive until completion. Use a stable source filesystem and quiesce writes before taking snapshots.
+
+### Browse an archive
+
+Open an artifact and choose a version. Browse a snapshot directly, or click a `.tar.zst` or `.tzst` file. Filter by path, click a file to preview it, or select files and folders across directories. **Download selected** returns one file as-is or a ZIP with relative paths. The original archive remains available.
+
+```sh
+cfbartifacts unpack music/source@v2
+cfbartifacts unpack music/source@v2 --path README.md --preview
+cfbartifacts unpack music/source@v2 --path docs/setup.md -o setup.md
+cfbartifacts unpack music/source@v2 --path README.md --path docs/setup.md -o docs.zip
+cfbartifacts unpack music/build --archive dist/bundle.tar.zst
+```
+
+For MCP, call `prepare_download` for the whole snapshot chain or the exact standalone archive. Pass its ticket on stdin with `unpack --server "$SERVER" --ticket-stdin` and omit the artifact argument. **Approval covers the archive**, including older layers. Selective extraction limits the bytes sent to the client. Use `files` to restrict access to individual files.
+
+The server scans compressed layers and checks their SHA-256 before sending selected bytes. Text previews stop at 1 MiB. A request can select up to 1,000 regular files totaling 2 GiB and scan up to 32 GiB of decompressed tar data. Two requests can run at once. Allow temporary space in the server data directory for the selections. For larger transfers or unsupported entries such as links and sparse files, download the original archive. Use the normal download or restore commands for resumable transfers.
 
 A transfer uses equal-sized parts starting at 32 MiB. Keep the source files and local state until the transfer finishes. After interruption the client reconciles parts with S3 and continues downloads from a local partial file. Expired multipart uploads restart for the affected file. Ordinary uploads are checked by reading the object back. Add `--direct` to use five-minute S3 URLs for the payload. Direct uploads record the client's SHA-256 and server-checked size. Download and `verify` perform a full hash check. One transfer ticket can be reused for retries within its scope and lifetime.
 

@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { Stack, Inline, Checkbox, Select, Button, Text, Badge } from "@cofob2/design-system-svelte";
+  import { Stack, Card, Checkbox, Select, Button, Text } from "@cofob2/design-system-svelte";
   import type { Row } from "./api";
   let { projects, policy = $bindable() }: { projects: Row[]; policy: Row } = $props();
   const presets: Row = {
@@ -30,34 +30,37 @@
 
 <Stack>
   <Text tone="muted">Project rules override the all-projects rule. Downloads include previews and text.</Text>
-  {#each Object.keys(policy) as p}
-    <section>
-      <Inline
-        ><Badge>{p === "*" ? "All current and future projects" : p}</Badge><Button
-          variant="secondary"
-          onclick={() => delete policy[p]}>Remove rule</Button
-        ></Inline
-      >
-      <Inline
-        >{#each Object.keys(rights) as k}<Checkbox
-            label={rights[k]}
-            checked={!!policy[p][k]}
-            onchange={() => (policy[p][k] = !policy[p][k])}
-          />{/each}</Inline
-      >
-      <Select
-        label="Download"
-        options={[
-          { value: "deny", label: "Deny" },
-          { value: "ask", label: "Ask every time" },
-          { value: "allow", label: "Allow" },
-        ]}
-        bind:value={() => policy[p].download || "deny", (v) => (policy[p].download = v)}
-      />
-    </section>
+  {#each Object.keys(policy) as p (p)}
+    <Card as="section" padding="sm">
+      <div class="rule">
+        <div class="head">
+          <strong>{p === "*" ? "All current and future projects" : p}</strong><Button
+            variant="ghost"
+            size="sm"
+            onclick={() => delete policy[p]}>Remove rule</Button
+          >
+        </div>
+        <div class="rights">
+          {#each Object.keys(rights) as k}<Checkbox
+              label={rights[k]}
+              checked={!!policy[p][k]}
+              onchange={() => (policy[p][k] = !policy[p][k])}
+            />{/each}
+        </div>
+        <Select
+          label="Download"
+          options={[
+            { value: "deny", label: "Deny" },
+            { value: "ask", label: "Ask every time" },
+            { value: "allow", label: "Allow" },
+          ]}
+          bind:value={() => policy[p].download || "deny", (v) => (policy[p].download = v)}
+        />
+      </div>
+    </Card>
   {/each}
   {#if choices.length}
-    <Inline>
+    <div class="add">
       <Select
         label="Project"
         options={[{ label: "Choose project", value: "" }, ...choices]}
@@ -76,6 +79,31 @@
           project = "";
         }}>Add rule</Button
       >
-    </Inline>
+    </div>
   {/if}
 </Stack>
+
+<style>
+  .rule {
+    display: grid;
+    gap: var(--cf-space-3);
+  }
+  .head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: var(--cf-space-3);
+    overflow-wrap: anywhere;
+  }
+  .rights {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(10rem, 1fr));
+    gap: var(--cf-space-2);
+  }
+  .add {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(10rem, 1fr));
+    align-items: end;
+    gap: var(--cf-space-3);
+  }
+</style>

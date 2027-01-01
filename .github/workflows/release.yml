@@ -2,26 +2,73 @@ name: Release
 on:
   push:
     tags: ['v*.*.*']
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Unpublished tag with a successful main CI run
+        required: true
+        type: string
 permissions:
   contents: read
+  actions: read
+env:
+  TAG: ${{ inputs.tag || github.ref_name }}
 jobs:
+  source:
+    if: github.event_name == 'push' || github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    outputs:
+      run: ${{ steps.ci.outputs.run }}
+      sha: ${{ steps.ci.outputs.sha }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: refs/tags/${{ env.TAG }}
+      - id: ci
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          [[ "$TAG" =~ ^v[0-9]+[.][0-9]+[.][0-9]+$ ]]
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            echo "Release already exists"
+            exit 1
+          fi
+          sha=$(git rev-parse HEAD)
+          if [[ "$GITHUB_EVENT_NAME" == push ]]; then test "$sha" = "$GITHUB_SHA"; fi
+          run=$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/ci.yml/runs?head_sha=$sha&branch=main&event=push&status=success" --jq '.workflow_runs[0].id // empty')
+          if [[ "$GITHUB_EVENT_NAME" == workflow_dispatch && -z "$run" ]]; then
+            echo "No successful main CI for $sha"
+            exit 1
+          fi
+          echo "run=$run" >> "$GITHUB_OUTPUT"
+          echo "sha=$sha" >> "$GITHUB_OUTPUT"
   checks:
+    needs: source
+    if: needs.source.outputs.run == ''
     uses: ./.github/workflows/ci.yml
   release:
-    needs: checks
+    needs: [source, checks]
+    if: >-
+      !cancelled() && needs.source.result == 'success' &&
+      (needs.checks.result == 'success' || needs.source.outputs.run != '')
     runs-on: ubuntu-24.04
     permissions:
+      actions: read
       contents: write
       packages: write
     steps:
       - uses: actions/checkout@v7
+        with:
+          ref: ${{ needs.source.outputs.sha }}
       - uses: actions/download-artifact@v8
         with:
+          github-token: ${{ github.token }}
+          run-id: ${{ needs.source.outputs.run || github.run_id }}
           pattern: binary-*
           merge-multiple: true
           path: dist
       - run: |
-          grep -Fx "version = \"${GITHUB_REF_NAME#v}\"" Cargo.toml
+          grep -Fx "version = \"${TAG#v}\"" Cargo.toml
           test "$(find dist -type f -name 'cfbartifacts-*' | wc -l)" -eq 10
           mkdir -p image/{amd64,arm64,data}
           touch image/data/.keep
@@ -37,11 +84,11 @@ jobs:
         shell: bash
         run: |
           bin=ghcr.io/${GITHUB_REPOSITORY,,}
-          version=${GITHUB_REF_NAME#v}
+          version=${TAG#v}
           flags=(
             -f Dockerfile -t "$bin:$version"
             --label "org.opencontainers.image.source=$GITHUB_SERVER_URL/$GITHUB_REPOSITORY"
-            --label "org.opencontainers.image.revision=$GITHUB_SHA"
+            --label "org.opencontainers.image.revision=${{ needs.source.outputs.sha }}"
             --label "org.opencontainers.image.version=$version"
           )
           for arch in amd64 arm64; do
@@ -54,11 +101,11 @@ jobs:
       - name: Publish binaries, images and checksums
         run: |
           (cd dist && sha256sum cfbartifacts-* > SHA256SUMS)
-          notes="releases/$GITHUB_REF_NAME.md"
+          notes="releases/$TAG.md"
           if [[ -f "$notes" ]]; then
-            gh release create "$GITHUB_REF_NAME" --verify-tag --title "cfbartifacts $GITHUB_REF_NAME" --notes-file "$notes" dist/*
+            gh release create "$TAG" --verify-tag --title "cfbartifacts $TAG" --notes-file "$notes" dist/*
           else
-            gh release create "$GITHUB_REF_NAME" --verify-tag --generate-notes dist/*
+            gh release create "$TAG" --verify-tag --generate-notes dist/*
           fi
         env:
           GH_TOKEN: ${{ github.token }}

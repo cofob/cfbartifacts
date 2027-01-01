@@ -12,6 +12,7 @@ use url::Url;
 mod encrypt;
 mod files;
 mod login;
+mod unpack;
 
 #[derive(Parser)]
 #[command(version, about = "Command line client for cfbartifacts", arg_required_else_help = true)]
@@ -38,6 +39,8 @@ struct Opt {
 }
 #[derive(Subcommand)]
 enum Cmd {
+    /// Browse a tar.zst or extract selected files (ZIP for multiple paths)
+    Unpack(unpack::Unpack),
     /// Verify a remote artifact
     Verify { artifact: String },
     /// Sign in on this computer or via device code
@@ -421,14 +424,15 @@ pub async fn run() -> Result<()> {
     }
     if o.ticket_stdin {
         ensure!(
-            matches!(o.cmd, Cmd::Upload(_) | Cmd::Encrypt(_) | Cmd::Download(_) | Cmd::Restore(_)),
+            matches!(o.cmd, Cmd::Unpack(_) | Cmd::Upload(_) | Cmd::Encrypt(_) | Cmd::Download(_) | Cmd::Restore(_)),
             "Ticket requires upload or download"
         );
         let url = login::origin(o.server.as_deref().context("Ticket requires --server")?)?;
         let mut token = String::new();
         io::stdin().read_line(&mut token)?;
         let t = Client { url, token: token.trim().to_owned(), http: http()?, project: String::new() };
-        let out = files::execute(&o, &t, true).await?;
+        let out =
+            if let Cmd::Unpack(u) = &o.cmd { u.run(&t, true).await? } else { files::execute(&o, &t, true).await? };
         o.print(out);
         return Ok(());
     }
@@ -463,6 +467,10 @@ pub async fn run() -> Result<()> {
         Cmd::Logout => login::logout(&o).await?,
         _ => {
             let c = login::client(&o).await?;
+            if let Cmd::Unpack(u) = &o.cmd {
+                o.print(u.run(&c, false).await?);
+                return Ok(());
+            }
             let (op, args) = match &o.cmd {
                 Cmd::Whoami | Cmd::Auth(Auth::Status) => ("whoami", json!({})),
                 Cmd::Projects => ("list_projects", json!({})),
