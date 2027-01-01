@@ -31,6 +31,8 @@ Set `s3_path_style = true` for local endpoints and providers that require it. Th
 
 ### Container
 
+To install without a registry account, download `cfbartifacts-docker-amd64.tar.gz` or `cfbartifacts-docker-arm64.tar.gz` from [GitHub Releases](https://github.com/cofob/cfbartifacts/releases/latest). Verify the file against `SHA256SUMS`, then run `docker load -i cfbartifacts-docker-amd64.tar.gz` with the selected filename. Use the versioned image name printed by Docker in the command below.
+
 ```sh
 docker run --rm -p 127.0.0.1:8080:8080 \
   -v cfbartifacts:/data -v "$PWD/config.toml:/run/config.toml:ro" \

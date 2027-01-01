@@ -22,7 +22,7 @@ jobs:
           path: dist
       - run: |
           grep -Fx "version = \"${GITHUB_REF_NAME#v}\"" Cargo.toml
-          (cd dist && sha256sum cfbartifacts-* > SHA256SUMS)
+          test "$(find dist -type f -name 'cfbartifacts-*' | wc -l)" -eq 5
           mkdir -p image/{amd64,arm64,data}
           touch image/data/.keep
           cp dist/cfbartifacts-linux-x64 image/amd64/cfbartifacts
@@ -33,12 +33,32 @@ jobs:
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
       - uses: docker/setup-buildx-action@v4
-      - run: |
+      - name: Build downloadable images and publish the multi-platform manifest
+        shell: bash
+        run: |
           bin=ghcr.io/${GITHUB_REPOSITORY,,}
-          docker buildx build --platform linux/amd64,linux/arm64 -f Dockerfile -t "$bin:${GITHUB_REF_NAME#v}" -t "$bin:latest" \
-            --label "org.opencontainers.image.source=$GITHUB_SERVER_URL/$GITHUB_REPOSITORY" \
-            --label "org.opencontainers.image.revision=$GITHUB_SHA" \
-            --label "org.opencontainers.image.version=${GITHUB_REF_NAME#v}" --push image
-          gh release create "$GITHUB_REF_NAME" --verify-tag --generate-notes dist/*
+          version=${GITHUB_REF_NAME#v}
+          flags=(
+            -f Dockerfile -t "$bin:$version"
+            --label "org.opencontainers.image.source=$GITHUB_SERVER_URL/$GITHUB_REPOSITORY"
+            --label "org.opencontainers.image.revision=$GITHUB_SHA"
+            --label "org.opencontainers.image.version=$version"
+          )
+          for arch in amd64 arm64; do
+            docker buildx build "${flags[@]}" --platform "linux/$arch" --output type=docker,dest=- image |
+              gzip -n > "dist/cfbartifacts-docker-$arch.tar.gz"
+          done
+          docker load -i dist/cfbartifacts-docker-amd64.tar.gz
+          docker run --rm "$bin:$version" --version
+          docker buildx build "${flags[@]}" --platform linux/amd64,linux/arm64 -t "$bin:latest" --push image
+      - name: Publish binaries, images and checksums
+        run: |
+          (cd dist && sha256sum cfbartifacts-* > SHA256SUMS)
+          notes="releases/$GITHUB_REF_NAME.md"
+          if [[ -f "$notes" ]]; then
+            gh release create "$GITHUB_REF_NAME" --verify-tag --title "cfbartifacts $GITHUB_REF_NAME" --notes-file "$notes" dist/*
+          else
+            gh release create "$GITHUB_REF_NAME" --verify-tag --generate-notes dist/*
+          fi
         env:
           GH_TOKEN: ${{ github.token }}

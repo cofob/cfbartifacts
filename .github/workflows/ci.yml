@@ -51,6 +51,9 @@ jobs:
       - if: runner.os == 'Linux'
         run: sudo apt-get update -qq && sudo apt-get install -y musl-tools
       - shell: bash
+        env:
+          # Keep D-Bus atomics inline. Static musl builds lack GCC's ARM helper symbols.
+          CFLAGS_aarch64_unknown_linux_musl: -mno-outline-atomics
         run: |
           cargo build --locked --release --target "${{ matrix.target }}"
           mkdir dist
@@ -63,3 +66,4 @@ jobs:
         with:
           name: binary-${{ matrix.file }}
           path: dist/*
+          if-no-files-found: error
