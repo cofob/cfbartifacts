@@ -1,0 +1,65 @@
+name: CI
+on:
+  pull_request:
+  push:
+    branches: [main]
+  workflow_dispatch:
+  workflow_call:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v7
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy,rustfmt
+      - uses: Swatinem/rust-cache@v2
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 24
+      - run: cd web && npm ci && npm run check && npm run build
+      - run: cargo fmt --all -- --check && cargo clippy --locked --all-targets -- -D warnings
+      - run: cargo test --locked && cargo build --locked --examples --bin cfbartifacts
+      - uses: cachix/install-nix-action@v31
+      - run: nix shell nixpkgs#versitygw -c scripts/test-local.sh
+  binary:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {os: ubuntu-24.04, target: x86_64-unknown-linux-musl, file: linux-x64}
+          - {os: ubuntu-24.04-arm, target: aarch64-unknown-linux-musl, file: linux-arm64}
+          - {os: macos-15-intel, target: x86_64-apple-darwin, file: macos-x64}
+          - {os: macos-15, target: aarch64-apple-darwin, file: macos-arm64}
+          - {os: windows-2025, target: x86_64-pc-windows-msvc, file: windows-x64.exe, ext: .exe}
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.target }}
+      - uses: Swatinem/rust-cache@v2
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 24
+      - run: npm ci && npm run build
+        working-directory: web
+      - if: runner.os == 'Linux'
+        run: sudo apt-get update -qq && sudo apt-get install -y musl-tools
+      - shell: bash
+        run: |
+          cargo build --locked --release --target "${{ matrix.target }}"
+          mkdir dist
+          bin=target/${{ matrix.target }}/release/cfbartifacts${{ matrix.ext }}
+          "$bin" --version
+          "$bin" completions bash > /dev/null
+          if [[ "$RUNNER_OS" == Linux ]] && readelf -ldW "$bin" | grep -E 'NEEDED|INTERP'; then exit 1; fi
+          cp "$bin" dist/cfbartifacts-${{ matrix.file }}
+      - uses: actions/upload-artifact@v7
+        with:
+          name: binary-${{ matrix.file }}
+          path: dist/*
